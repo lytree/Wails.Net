@@ -1252,6 +1252,7 @@ Wails.Net `HelperProcess.cs` 对齐：
 - 2026-11-12 复核：上游仍无新正式版（基线保持 `v3.1.0`），本轮遗留的 2 项 P2 已补齐，详见 **§13**。
 - 2026-11-22 复核：上游最新正式版仍为 `v3.1.0`（2026-11-01），无 `v3.1.x` hotfix、无 `v3.2.0` 正式版；最新预发布仍为 `v3.2.0-nightly.20261103`（2026-11-03 之后无新 nightly）；上游 master 自 2026-11-04 起仅 `chore`/`docs` 维护性提交（末次 2026-11-22，星标/赞助者图片更新）→ **基线不变**，无新增需要同步的上游代码变更，详见 **§13.5**。
 - 2026-11-24 复核：正式版仍为 `v3.1.0`，无 `v3.1.x` hotfix、无 `v3.2.0` weekly；**nightly 于 11-23 恢复**（`v3.2.0-nightly.20261123`，中断 19 天后首个），`v3/` 生产代码零变更（仅 `chore` 版本 bump、Go 测试重试、`wake` 工具字段描述）→ **基线不变**，详见 **§14**。
+- 2026-11-30 复核：基线仍为 **`v3.1.0`**；11-25 → 11-30 共 5 个提交全为 `chore`，`/commits?path=v3` 返回空、compare 证实 `v3.2.0-nightly.20261123` 相对 `v3.1.0` 无新增生产代码 → **基线不变**。本轮同时把对比从 changelog 差异扩展到源码面审计，新增 6 项既有对比未覆盖的缺口（缩放校验、Linux GPU 策略、Windows 嵌套 Worker、macOS 双击偏好、PanicHandler 钩子、托盘 ANSI 分段），详见 **§15**。
 
 ---
 
@@ -1358,5 +1359,129 @@ Wails.Net `HelperProcess.cs` 对齐：
 - `v3.2.0` 正式版（weekly）或任一 `v3.1.x` hotfix 发布 → 用 `git diff v3.1.0...<tag> -- v3/` 按 §12.2 表结构补差异清单，重点复评 `#6502`（图标生命周期）、`#6314`（托盘刷新）在正式版中的最终形态。
 - nightly 仅作前瞻：出现涉及 `v3/` 生产代码的 `feat`/`fix` 时，先记入本节"观察项"，**不直接改代码、不升级基线**。
 - 复核取证固定四件套：`/releases`、`/releases/tags/<最新 tag>`、`/commits?path=v3`、npm `dist-tags`；节奏判断只依据 Releases/Tags 实际值。
+
+---
+
+## 15. 2026-11-30 基线复核与源码面深度对比
+
+> 复核日期：2026-11-30（Asia/Shanghai）。取证通道：GitHub Releases/Tags/Commits 与 compare API、npm registry，**外加首次对上游源码做文件级审计**——`git clone --depth 1 --branch v3.1.0 --filter=blob:none --sparse` 检出 `v3/`（2213 个 `.go`，其中 `v3/pkg/application` 非测试文件 **303** 个、导出类型 **169** 个），与本仓库 `src/` 的 **551** 个公共类型逐项核对。
+> 本轮性质：**基线复核（结论：不变）+ 对比方法升级**——从"changelog 差异对比"扩展到"源码面审计"，据此发现 6 项既有各轮对比均未覆盖的隐性缺口。
+
+### 15.1 版本复核（2026-11-30）
+
+| 项 | 值 | 日期（UTC） | 结论 |
+|----|----|-------------|------|
+| 仓库当前基线 | **`v3.1.0`** | 2026-11-01 11:57:27 | 保持 |
+| 最新正式版（`/releases` 首个非 prerelease） | **`v3.1.0`** | 2026-11-01 | 无变化 |
+| `v3.1.x` hotfix | **无** | — | `v3.1.0` 之上无 patch 正式版 |
+| `v3.2.0` weekly | 未发布 | — | 仍处预发布阶段 |
+| 最新预发布 | **`v3.2.0-nightly.20261123`** | 2026-11-23 15:32:51 | **7 天未更新**（11-24 → 11-30 无新 nightly） |
+| npm `@wailsio/runtime` `latest` / `nightly` | `3.1.0` / `3.2.0-nightly.20261123` | 2026-11-01 / 11-23 | 与正式版、上游 nightly 一致 |
+| 上游提交（11-25 → 11-30） | **5 个**，全为 `chore` | — | 赞助者/贡献者图片 ×4 + star history ×1 |
+| `/commits?path=v3&since=2026-11-24` | **0 个** | — | **`v3/` 生产代码零变更** |
+
+### 15.2 `v3.1.0` → `v3.2.0-nightly.20261123` 的 `v3/` 差异
+
+compare API 显示 `ahead_by=54`（分支点 `afa709f`），但其中**触及 `v3/` 的仅 2 个提交**：
+
+| 提交 | 类型 | 内容 | 对 Wails.Net 的影响 |
+|------|------|------|---------------------|
+| `2fc0d605` | test(v3) | purego parity 探针对话框按键改为重试（#6618） | 无（纯 Go 测试基础设施） |
+| `d08a5ae6` | fix(wake) | `timestamp_server` 字段描述对齐（#6617） | 无（`wake` 为上游构建工具，未移植） |
+
+**结论**：`v3.2.0-nightly.20261123` 相对 `v3.1.0` **没有新增生产代码**；nightly 目前无法作为新特性前瞻来源，只能作为"节奏指示器"。这与 §13、§14 的"零代码改动批次"判断一致，但**首次由 compare 结果直接证实**，不再依赖提交信息推断。
+
+### 15.3 对比方法升级：从 changelog 到源码面
+
+此前各轮的差异清单均以 release notes / PR 为线索。本次改为**上游源码覆盖面审计**，流程如下：
+
+1. 浅克隆 `v3.1.0` 并稀疏检出 `v3/`，统计 `pkg/application` 文件主题（合并 `_windows`/`_linux`/`_darwin`/`_android`/`_ios`/`_purego` 后缀后约 200 个主题、303 个非测试文件）。
+2. 提取导出类型（`^type [A-Z]`）169 个，与本仓库 `src/` 的 551 个公共类型做名称级比对。
+3. **名称级差异只作线索**：Go `SystemTray` ↔ C# `MacOSSystemTray`/`TrayPlugin` 这类近义改名会大量误报，故逐项回查源码与文档后定性。
+4. 回查确认**已实现**（排除误报，避免重复立项）：`EventPayloadStore`（§ 事件载荷超限走 AssetServer 拉取）、`Streams`/`StreamSession`、`NotchWindow`、`InlineEvent`、MCP、HostGuard（§11.5）、RequestCancellation（CDP，§9.13.2）、`SecondInstance`、`EnvironmentManager`、`UrlValidator`。
+5. 剩余 6 项经源码逐行核对，确认为**真实缺口**，见 §15.4。
+
+### 15.4 本轮发现缺口清单
+
+| # | 领域 | 上游依据（v3.1.0） | 本仓库现状（2026-11-30 审计） | 影响 | 优先级 | 状态（2026-12-01） |
+|---|------|--------------------|-----------|------|--------|--------------------|
+| 1 | 窗口缩放 | `zoom.go:11-21` `zoomFactor()`，6 处平台调用点 | 无任何值域校验与 frameless 钳制；macOS 另有 `zoom >= 1.0` 硬门槛 | 非法值抛平台异常；macOS 有框窗口无法缩小 | **P1** | ✅ FIX-01 已实现 |
+| 2 | Linux 硬件加速 | `webview_window_options.go:889-899` `LinuxOptions.WebviewGpuPolicy`；`linux_cgo.go:1168-1181`（GTK4）、`linux_cgo_gtk3.go:1595-1607`（GTK3） | `LinuxOptions` 仅 5 个字段（`WebviewUserDataPath`/`AdditionalBrowserArgs`/`EnabledFeatures`/`DisabledFeatures`/`WndClass`），无该项 | 无法关闭 GPU 加速（虚拟机、远程桌面、老显卡场景的常见需求） | **P1** | ✅ FIX-02 已实现（Linux 实机待验） |
+| 3 | Windows CDP 子会话 | `request_cancellation_windows.go`（`Target.setAutoAttach`、`keepaliveEvent`、子会话 `enableSession`）+ `request_keepalive_windows.js` + `worker_forwarding_windows.js` | 仅根会话 `Network`/`Fetch`（`WindowsRequestCancellation.cs` 原注释自述"未实现 keepalive 与 setAutoAttach 子会话"） | 嵌套 Worker 静默不启动（wails#6128）；`keepalive` 请求导航时被 `ERR_ABORTED` 丢弃 | **P1** | ✅ FIX-03 已实现（GUI 手测待做） |
+| 4 | 无边框标题栏双击 | `webview_window.go:862-865`（`wails:drag:doubleclick`）+ `titlebar_doubleclick_action.go:11-21` 读 `AppleActionOnDoubleClick` | 仅处理 `wails:drag` 拖拽，无 `wails:drag:doubleclick` 分支（`DragRegionHelper.cs`） | frameless 自定义标题栏双击无反应（有框窗口由 AppKit 默认行为处理，不受影响） | P2 | ✅ FIX-04 已实现（Windows 端到端；macOS/Linux 见 §15.8） |
+| 5 | Panic 可替换钩子 | `panic_handler.go:50-104` `Options.PanicHandler func(*PanicDetails)` + 默认 fatal 日志 | 仅 `DesktopHostedService` 挂 `AppDomain.UnhandledException` 记日志，无自定义回调 | 第三方错误上报（Sentry 等）无法接入；`PanicDetails` 结构无对应物 | P2 | ✅ FIX-05 已实现 |
+| 6 | 托盘标签样式 | `systemtray.go:12-26` `SystemTrayLabelPart`/`SystemTrayLabelParser`（ANSI 分段着色，macOS） | `MacOSSystemTray.SetLabel` 直接透传字符串 | 带 ANSI 颜色的托盘标签会显示原始转义码 | P2（Go 专属扩展点） | ✅ FIX-06 已实现（方案 A：只剥离，不着色） |
+
+### 15.5 逐项说明
+
+1. **SetZoom 值域校验与 frameless 钳制（缺口 1）**
+   - 上游规则（`zoom.go`）：`zoom <= 0`、`NaN`、`Inf` 一律**拒绝**（返回 `ok=false`，不调用平台 API）；`frameless && zoom < 1` 钳制为 `1.0`（frameless 窗口的拖拽/缩放区域未按缩放调整，见 wails#4590）；其余原值下发。
+   - 上游调用点：`webview_window_windows.go:1036`、`linux_cgo.go:1369`、`linux_cgo_gtk3.go:2032`、`linux_purego.go:1039`、`linux_purego_gtk3_generated.go:1380`、`webview_window_darwin_shared.go:75`。
+   - 本仓库：`Win32WebviewWindow.cs:3044` 直接 `_controller.ZoomFactor = zoom`；`LinuxWebviewWindow.cs:1905-1908` 直接 `SetZoomLevel`；`MacOSWebviewWindow.cs:1598-1606` 用 `if (zoom >= 1.0)` 作为**全局**门槛（非仅 frameless）。全仓 `IsNaN`/`IsInfinity` 命中数为 0。
+   - 影响：Windows 上 `ZoomFactor` 接受非法值时 WebView2 抛 `ArgumentException`，当前无捕获 → 绑定调用路径表现为 `RuntimeError`；macOS 有框窗口 `SetZoom(0.8)` **静默失效**（上游允许缩小）；Linux/WebKitGTK 对负值行为未定义。
+   - 建议：新增内部 `ZoomValidator.Normalize(double zoom, bool frameless) -> (double factor, bool ok)`，四个平台统一走该入口；macOS 把 `zoom >= 1.0` 门槛改为"仅 frameless 钳制"；补 `SetZoom(0/-1/NaN/+Inf/frameless+0.5)` 用例。改动面小、可立即测试。
+
+2. **Linux `WebviewGpuPolicy`（缺口 2）**
+   - 上游三值枚举 `Always/OnDemand/Never`，经 `webkit_settings_set_hardware_acceleration_policy` 在**创建 webview 时**一次性生效；GTK4（WebKitGTK 6.0）已移除 `ON_DEMAND`，仅 `ALWAYS`/`NEVER` 有效，`default` 回落到 `ALWAYS`（`linux_cgo.go:1168-1181`）；GTK3 三值齐全，`default` 回落 `ON_DEMAND`（`linux_cgo_gtk3.go:1595-1607`）。
+   - 本仓库 `LinuxOptions.cs` 无该字段 → 恒为 GTK 默认值。实现需在 `LinuxWebviewWindow` 创建后取 `WebKitSettings` 并映射枚举，且要按 GTK3/GTK4 分别处理 `OnDemand` 的可用性（GTK4 下应降级为 `Always` 并记录一次日志）。
+
+3. **Windows 嵌套 Worker 转发（缺口 3）**
+   - 上游机理：WebView2 不返回"由另一个 Worker 经资产服务器发起的 Worker 脚本"响应，嵌套 Worker 永不启动且只触发静默 `error` 事件（wails#6128）。规避方式是注入 `worker_forwarding_windows.js`，替换 `globalThis.Worker`，把同源 URL 经 blob URL `import` 原绝对 URL；同时保留原脚本 URL 作为 base，使 `import.meta.url`、相对 `Worker()`、`importScripts`、`fetch` 仍按真实 URL 解析（直接内联源码会破坏 Emscripten pthread 池）。
+   - 注入时机：随 CDP 附加到每个 worker 目标**首个脚本执行前**下发 `Runtime.evaluate`（与 `request_cancellation_windows.go:105` 同一命令批）。
+   - **范围补充（2026-12-01 复核）**：上游该文件同批还实现了 `Target.setAutoAttach`（`waitForDebuggerOnStart`）、子会话配置与 `__wailsAssetKeepalive` keepalive 追踪（`request_keepalive_windows.js`）；本仓库 `WindowsRequestCancellation.cs:26-29` 自述两者均未实现。因此缺口 3 实际是"子会话 + keepalive + 转发"三件套，实施卡见清单 FIX-03。
+
+4. **无边框标题栏双击（缺口 4）**：上游前端拖拽脚本在拖拽区检测到双击时发送 `wails:drag:doubleclick`（`webview_window.go:862-865`），后端读 `NSUserDefaults` 的 `AppleActionOnDoubleClick`（`webview_window_darwin.go:51` / purego `1840-1843`，空值按 `Maximize`）分派 ToggleMaximise/Minimise/None，全屏时直接返回。本仓库 `DragRegionHelper` 只发 `wails:drag`，故 **frameless 窗口的自定义标题栏双击无任何反应**；有框标准窗口由 AppKit 默认行为处理，不受影响（该限定在 2026-12-01 复核时修正）。
+
+5. **PanicHandler（缺口 5）**：上游把 panic 转成 `PanicDetails{StackTrace, Error, Time, FullStackTrace}`，先调用户 `Options.PanicHandler`，未设置则 `fatal` 日志。.NET 侧等价物是 `AppDomain.UnhandledException` + `TaskScheduler.UnobservedTaskException`，目前只有日志，缺"用户可替换回调"与结构化的 `StackTrace/FullStackTrace/Time` 载荷。
+
+6. **托盘标签 ANSI 分段（缺口 6）**：上游以**包级变量** `SystemTrayLabelParser` 暴露（Go 惯例），.NET 侧无对等惯用法；若要实现应以 `TrayOptions.LabelParser` 委托形式提供。优先级最低，也可判定为"设计差异、不实现"，但需在 `comparison-with-wails-v3.md` 的托盘小节显式记录结论。
+
+### 15.6 建议落地顺序
+
+| 顺序 | 项 | 理由 | 预估改动面 |
+|------|----|------|-----------|
+| 1 | 缺口 1（缩放校验/钳制） | 纯托管逻辑，跨 4 平台改动小，可立即单测覆盖，且修复 macOS 静默失效 | `ZoomValidator` 新增 + 4 平台 SetZoom + 测试 |
+| 2 | 缺口 3（CDP 子会话 + keepalive + 嵌套 Worker） | 修复平台必现故障；需扩展现有 CDP 会话到子会话（session 级调用），不是纯增量注入 | 内嵌 2 个 JS + 命令序列 + 解析/状态机测试 |
+| 3 | 缺口 2（Linux GPU 策略） | 需 GTK3/GTK4 双分支与 WebKitSettings 互操作，建议随 Linux 实机验证一起做 | `LinuxOptions` + `LinuxWebviewWindow` 创建路径 |
+| 4 | 缺口 5（PanicHandler 钩子） | 需定 .NET 侧契约（`IPanicHandler` vs 委托）与载荷类型 | 选项 + 载荷类型 + 钩子装配 |
+| 5 | 缺口 4（无边框标题栏双击） | 需 macOS 实机验证，且要避免双击第二次 mousedown 触发拖拽抖动 | 前端双击检测 + 三平台消息分支 + 偏好解析 |
+| 6 | 缺口 6（托盘 ANSI） | 建议在能力矩阵显式记为"设计差异、不实现" | 文档 |
+
+> 上述 6 项的**实施卡**（现状文件:行、目标行为、改动点、测试用例、验收与风险）见 [`baseline-gap-fix-checklist-2026-12-01.md`](baseline-gap-fix-checklist-2026-12-01.md)（编号 FIX-01 ~ FIX-06）。
+
+### 15.7 基线维护结论
+
+- 当前基线：**`v3.1.0`**（2026-11-01 weekly，不含 nightly），**本轮不变**。
+- 2026-11-30 复核：无 `v3.1.x` hotfix、无 `v3.2.0` weekly；最新预发布仍为 `v3.2.0-nightly.20261123`（**11-24 → 11-30 共 7 天无新 nightly**）；11-25 → 11-30 共 5 个提交全为 `chore`，`/commits?path=v3` 返回空 → **零代码改动批次**。按 §14.3 的规则，7 天无 nightly 只记事实，不据此推断节奏。
+- **节奏新增一项**：基线未变不等于"无需对比"。此后每轮除 changelog 差异外，至少完成**一个子系统的源码面审计**（本轮覆盖：窗口缩放、Linux WebView 创建、Windows CDP、macOS 窗口装饰、panic 上报、托盘标签），审计结论无论"已实现/缺口/设计差异"均记入本节，避免同一主题重复立项。
+- 下轮触发条件：`v3.2.0` 正式版或 `v3.1.x` hotfix 发布 → 用 `git diff v3.1.0...<tag> -- v3/` 按 §12.2 结构补差异清单，并优先复评 §15.4 的 6 项是否被上游正式版改写（尤其 `#6128` 转发脚本与 `zoomFactor` 校验是否仍为最终形态）。
+
+### 15.8 实现记录（2026-12-01，FIX-01 → FIX-03 → FIX-05 → FIX-02 → FIX-04 → FIX-06）
+
+> 按清单建议顺序一次性落地。构建：`dotnet build` 各平台项目均 0 警告 0 错误（Android 项目因本机缺 `android` 工作负载未能编译，见下表"未验证项"）。
+> 测试：`Wails.Net.Application.Tests` 1719 全绿、`Wails.Net.Application.Windows.Tests` 113 通过 / 133 跳过（GUI 用例）、`Wails.Net.Application.Linux.Tests` 221 通过 / 116 跳过。
+
+| 项 | 改动文件 | 行为对齐点 | 未验证项 |
+|----|----------|-----------|----------|
+| FIX-01 | 新增 `src/Wails.Net.Application/Windows/ZoomValidator.cs`；`Win32WebviewWindow.cs`（`SetZoom(float/double)`、`SetZoomLevel`、初始缩放）、`LinuxWebviewWindow.cs`（`SetZoom`/`SetZoomLevel`/初始缩放）、`MacOSWebviewWindow.cs`（`SetZoom`）、`AndroidWebviewWindow.cs`（`SetZoom`）；新增 `tests/.../ZoomValidatorTests.cs`（10 例） | 完全对齐 `zoom.go` 的 `zoomFactor`：`<=0`/`NaN`/`±Inf` 丢弃；frameless 且 `<1` 钳制为 1；**有框窗口可缩小**（macOS 原全局 `>=1.0` 门槛已删）。`SetZoomLevel` 语义不同（WebView2/WebKitGTK 均直接映射比例），只做值域守卫不加 frameless 钳制 | Android 项目未编译（缺工作负载，已补 `InternalsVisibleTo`）；GUI 手测未做 |
+| FIX-03 | `WindowsRequestCancellation.cs`（重写：9 个事件订阅、会话级 `SendAsync`、`BuildSessionCommands`、`Target.attachedToTarget` 配置 + `runIfWaitingForDebugger` + `detachFromTarget` 兜底、keepalive 令牌与所有者表）；新增 `Scripts/WindowsInjectedScripts.cs`（两个上游 JS 逐字内嵌）；新增 `tests/.../WindowsRequestCancellationTests.cs`（9 例） | 命令序列与上游 `enableSession` 完全一致（根会话 7 条、子会话 6 条，末尾统一 `Target.setAutoAttach`）；`Fetch.enable` 先于 `setAutoAttach`；子会话的嵌套 Worker 转发为 best-effort；`Close()` 顺序为 `setAutoAttach(false)` → `removeBinding` → `removeScript` → `Fetch.disable`。**额外加固**：async 串行配置的续体会落在线程池，而 `CoreWebView2` 有线程亲和性，故每次 CDP 调用都经 `Application.DispatchOnMainThread` 派发回 UI 线程发起 | **未移植 keepalive 的"活跃句柄计数"**：上游在 JS 上下文销毁时只标记 failed、等已派发处理器结束才取消，本实现直接取消并移除（仅影响"导航中断时处理器仍在流式写响应"的极端场景）；嵌套 Worker / keepalive 端到端未在 GUI 验证 |
+| FIX-05 | 新增 `src/Wails.Net.Application/Diagnostics/PanicDetails.cs`；`ApplicationOptions.PanicHandler`；`DesktopHostedService.ReportPanic` + `PanicOrigin` + `ConditionalWeakTable` 去重；新增 `tests/.../Hosting/PanicHandlerTests.cs`（6 例） | 设置钩子后由钩子接管且不写默认日志（对齐 `processPanic`）；未设置时日志文案与改造前**逐字一致**；钩子抛异常不外溢并另记一条 Error；同一异常实例只上报一次 | 无（终止路径行为无法在该环境复现） |
+| FIX-02 | 新增 `src/Wails.Net.Application/Options/WebviewGpuPolicy.cs`；`LinuxOptions.WebviewGpuPolicy`（默认 `Always`）；新增 `src/Wails.Net.Application.Linux/LinuxGpuPolicyMapper.cs`；`LinuxWebviewWindow.CreateWebView` 应用策略；`PlatformOptionsTests` 断言更新；新增 `tests/...Linux.Tests/LinuxGpuPolicyMapperTests.cs`（4 例） | 枚举顺序对齐上游 iota（`Always=0`/`OnDemand=1`/`Never=2`）；默认 `Always` 不改变既有行为；GTK4 无 `ON_DEMAND`，`OnDemand` 回落 `Always` 并记 Debug 日志（已确认 GirCore 0.8.1 的 `HardwareAccelerationPolicy` 只有 `Always`/`Never`） | `Never` 的实际 WebGL 降级未在 Linux 实机验证 |
+| FIX-04 | `DragRegionHelper.cs`（`detail === 2` → 发 `wails:drag:doubleclick` 且**不**启动拖拽；回调脚本同时注册 `__wails_titlebarDoubleClick__`）；新增 `src/Wails.Net.Application/Windows/TitlebarDoubleClickAction.cs`（枚举 + 偏好解析 + 执行器）；`Win32WebviewWindow` 消息分支；`MacOSWebviewWindow.HandleScriptMessage` 拦截 + 读 `NSUserDefaults`；新增 `tests/.../TitlebarDoubleClickTests.cs`（11 例） | 解析对齐上游：空/`Maximize` → 切换最大化，`Minimize` → 最小化，其它 → 无操作；全屏时直接返回 | **仅 Windows 端到端可用**：macOS 从未注入拖拽脚本、Linux 缺少页面→后端的脚本消息通道（`__wails_postMessage__` 全仓无定义），故这两端的双击分派已实现但不会被现有前端触发，需先补各自的拖拽通道（独立缺口）；macOS 偏好读取需实机验证 |
+| FIX-06 | 新增 `src/Wails.Net.Application/Platform/AnsiStripper.cs`（`GeneratedRegex`，CSI/OSC/两字节 ESC）；`MacOSSystemTray`/`Win32SystemTray`/`LinuxSystemTray` 的 `SetLabel` 统一剥离；新增 `tests/.../AnsiStripperTests.cs`（6 例） | 采用方案 A（只剥离不上色）：托盘标题不含控制字符；三平台行为一致；不完整序列不抛异常 | 富文本着色未实现（判定为"设计差异"，如需可在能力矩阵记录） |
+
+**与清单的偏差（3 处，均为实现时的必要调整）**
+
+1. FIX-05 的 `PanicDetails` 命名空间由 `Wails.Net.Application.Errors` 改为 `Wails.Net.Application.Diagnostics`：前者会遮蔽仓库既有 `Wails.Net.Errors` 的相对引用（`Bindings.cs` 中的 `Errors.CallErrorKind`），直接导致编译失败。
+2. FIX-02 的枚举成员确认：GirCore.WebKit-6.0 只有 `Always`/`Never`，因此映射函数不引用 `OnDemand`，而是把 `OnDemand` 回落为 `Always`（与上游 GTK4 `default` 分支一致）。
+3. FIX-04 的平台覆盖比清单预期窄：清单假设三平台都有脚本消息入口，实际只有 Windows 有（Linux 未接线、macOS 未注入拖拽脚本），已在上表"未验证项"记录，未擅自新增两条消息通道。
+
+**用户可见行为变化（发布说明需列出）**
+
+- Windows：`SetZoom` 传入非法值（`0`/负数/`NaN`/`Inf`）由"抛 `ArgumentException`"变为"静默忽略"。
+- macOS：**有框窗口**首次支持 `SetZoom(<1.0)` 缩小。
+- 全平台：无边框窗口的缩小请求被钳制为 `1.0`。
+- Windows：资产服务器页面内的嵌套 Worker 可正常启动（wails#6128）。
+- 三平台：托盘标签中的 ANSI 转义码被剥离，不再原样显示。
 
 

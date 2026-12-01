@@ -65,6 +65,7 @@ Wails.Net 是 Wails v3 (Go) 的 .NET 10 移植实现，融合 ASP.NET Core 的 G
 | [插件前后端按平台拆分](development/plugin-platform-split.md) | 桌面端 / 安卓端 / 平台特有三维度的前后端拆分模型与能力边界 |
 | [Wails v3 上游差异与对齐记录](development/wails-v3-beta-comparison.md) | 以 `v3.1.0` 为当前基线的上游差异清单、可参考项、实现与回归记录（§1–§10 保留 beta 时代结论） |
 | [macOS 实现 × Wails v3 差异审计](development/macos-parity-audit-2026-11-17.md) | 以 `v3.1.0` 为基线，`src/Wails.Net.Application.MacOS/` 与上游 `v3/pkg/application/*darwin*` 的逐文件静态对照（P1/P2 差异清单，未经 macOS 实机验证） |
+| [基线缺口修复清单（2026-12-01）](development/baseline-gap-fix-checklist-2026-12-01.md) | 对比文档 §15 源码面审计的 6 项缺口（缩放校验、Linux GPU 策略、Windows CDP 子会话/keepalive/嵌套 Worker、标题栏双击、PanicHandler、托盘 ANSI）的实施卡：现状位置、目标行为、改动点、测试用例、验收与风险 |
 | [贡献指南](development/contributing.md) | 编码规范、命名约定、Git 提交规范、PR 流程、代码审查要点 |
 | [发布指南](development/release-guide.md) | 版本号集中管理、发布流程、GitHub Actions CI/CD 流水线、NuGet 发布 |
 
@@ -148,4 +149,4 @@ Wails.Net 是 Wails v3 (Go) 的 .NET 10 移植实现，融合 ASP.NET Core 的 G
 
 ---
 
-**最后更新**：2026-11-24（基线复核：Wails v3 仍为 `v3.1.0`（2026-11-01 weekly），无 `v3.1.x` hotfix、无 `v3.2.0` 正式版，基线不变；nightly 于 2026-11-23 恢复（最新 `v3.2.0-nightly.20261123`），上游 11-20 → 11-24 共 8 提交均为 `chore` / Go 测试重试 / `wake` 工具描述修正，`v3/` 生产代码零变更，详见 [Wails v3 上游差异与对齐记录](development/wails-v3-beta-comparison.md) §14。同轮索引同步：新增 [macOS 实现差异审计](development/macos-parity-audit-2026-11-17.md) 条目）
+**最后更新**：2026-12-01（**已落地** [基线缺口修复清单](development/baseline-gap-fix-checklist-2026-12-01.md) 的 FIX-01 ~ FIX-06：缩放值域校验与 frameless 钳制、Windows CDP 子会话 + keepalive + 嵌套 Worker 转发、`PanicHandler` 钩子、Linux `WebviewGpuPolicy`、无边框标题栏双击、托盘标签 ANSI 剥离；实现记录与未验证项见 [Wails v3 上游差异与对齐记录](development/wails-v3-beta-comparison.md) §15.8。基线仍为 `v3.1.0`，复核结论见 §15）
