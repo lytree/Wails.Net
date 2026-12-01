@@ -378,6 +378,12 @@ public sealed class LinuxWebviewWindow : IWebviewWindowImpl, IDisposable
 
         // 对齐 Wails v3.1.0 linuxWebviewWindow.run()（webview_window_linux.go:465,484,504-514）：
         // 显示前应用初始缩放、置顶状态、屏幕摆放与起始窗口状态。
+        // 非法配置值由 ZoomValidator 丢弃（SetZoom 内部校验），这里补一条 Debug 日志便于排查。
+        if (_options.Zoom != 1.0 && !ZoomValidator.TryNormalize(_options.Zoom, _options.Frameless, out _))
+        {
+            System.Diagnostics.Debug.WriteLine($"[Wails.Net] 忽略非法初始缩放值：{_options.Zoom}");
+        }
+
         SetZoom(_options.Zoom);
         if (_options.AlwaysOnTop)
         {
@@ -539,6 +545,18 @@ public sealed class LinuxWebviewWindow : IWebviewWindowImpl, IDisposable
         {
             settings.SetEnableJavascript(true);
             settings.SetEnableDeveloperExtras(true);
+
+            // 硬件加速（GPU）策略：对应上游 linux_cgo.go:1168-1181 的
+            // webkit_settings_set_hardware_acceleration_policy（GTK3 见 linux_cgo_gtk3.go:1595-1607）。
+            // 必须在首次导航前设置；GTK4（WebKitGTK 6.0）没有 ON_DEMAND，回落 ALWAYS。
+            var gpuPolicy = _linuxOptions?.WebviewGpuPolicy ?? WebviewGpuPolicy.Always;
+            if (gpuPolicy == WebviewGpuPolicy.OnDemand)
+            {
+                System.Diagnostics.Debug.WriteLine(
+                    "[Wails.Net] WebviewGpuPolicy.OnDemand 在 WebKitGTK 6.0（GTK4）中不可用，已回落为 Always。");
+            }
+
+            settings.SetHardwareAccelerationPolicy(LinuxGpuPolicyMapper.ToWebKit(gpuPolicy));
         }
 
         // 注入 Wails 运行时 JS（必须在导航之前！）
@@ -1902,15 +1920,31 @@ public sealed class LinuxWebviewWindow : IWebviewWindowImpl, IDisposable
     }
 
     /// <inheritdoc />
+    /// <remarks>
+    /// 对齐 Wails v3 Go 版本 <c>linux_cgo.go</c> 的 <c>SetZoom</c>：非法值（<c>&lt;= 0</c>、
+    /// <c>NaN</c>、<c>±Inf</c>）直接丢弃，无边框窗口的缩放值钳制到不低于 1.0。
+    /// </remarks>
     public void SetZoom(float zoom)
     {
-        _webView?.SetZoomLevel(zoom);
+        if (_webView is null || !ZoomValidator.TryNormalize(zoom, _options.Frameless, out var factor))
+        {
+            return;
+        }
+
+        _webView.SetZoomLevel(factor);
     }
 
     /// <inheritdoc />
+    /// <remarks>
+    /// WebKitGTK 的 <c>set_zoom_level</c> 语义即缩放比例，因此与 <see cref="SetZoom(float)"/> 同义；
+    /// 这里只做值域守卫，不套用无边框窗口的钳制规则。
+    /// </remarks>
     public void SetZoomLevel(float level)
     {
-        _webView?.SetZoomLevel(level);
+        if (_webView is not null && float.IsFinite(level) && level > 0)
+        {
+            _webView.SetZoomLevel(level);
+        }
     }
 
     /// <inheritdoc />

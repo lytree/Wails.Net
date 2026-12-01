@@ -106,13 +106,18 @@ public sealed class MacOSSystemTray : ISystemTrayImpl
     }
 
     /// <inheritdoc />
+    /// <remarks>
+    /// 先剥离 ANSI 转义序列：上游（<c>systemtray.go:12-26</c>）在 macOS 上按 ANSI 颜色分段渲染，
+    /// .NET 侧判定为「设计差异、只剥离不上色」，避免托盘标题原样显示 <c>\u001b[31m</c> 之类的控制字符。
+    /// </remarks>
     public void SetLabel(string label)
     {
-        _label = label;
+        var stripped = AnsiStripper.Strip(label);
+        _label = stripped;
 #if MACOS
         if (_statusItem?.Button is not null)
         {
-            _statusItem.Button.Title = label;
+            _statusItem.Button.Title = stripped;
         }
 #endif
     }

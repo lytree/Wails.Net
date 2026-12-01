@@ -222,6 +222,21 @@ public class ApplicationOptions
     public Action<Exception>? FatalErrorHandler { get; set; }
 
     /// <summary>
+    /// 未处理异常（panic）上报钩子，可为 null。
+    /// <para>
+    /// 对应 Wails v3 Go 版本 <c>v3/pkg/application/panic_handler.go</c> 的 <c>ApplicationOptions.PanicHandler</c>：
+    /// 设置后由它接管 <c>AppDomain.UnhandledException</c> 与 <c>TaskScheduler.UnobservedTaskException</c>
+    /// 的上报，不再写入默认错误日志；未设置时保持默认日志行为（对应上游 <c>defaultPanicHandler</c>）。
+    /// </para>
+    /// <para>
+    /// <b>语义差异</b>：.NET 没有 Go <c>recover</c> 的对等能力，钩子<b>只做上报，不能阻止进程终止</b>。
+    /// <c>AppDomain.UnhandledException</c> 触发时进程通常已在终止路径上，回调内不得同步阻塞或抛异常，
+    /// 也不应调用 Wails API（可能与正在关闭的应用竞争）。
+    /// </para>
+    /// </summary>
+    public Action<Diagnostics.PanicDetails>? PanicHandler { get; set; }
+
+    /// <summary>
     /// 启动前执行的回调，可为 null。
     /// </summary>
     public Action? OnBeforeStart { get; set; }

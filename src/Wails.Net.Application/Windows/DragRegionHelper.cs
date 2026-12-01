@@ -70,6 +70,18 @@ public static class DragRegionHelper
                     var region = getEffectiveDragRegion(e.target);
                     if (region !== 'drag') return;
 
+                    // 双击：不启动拖拽，改为交给后端按平台偏好最大化/最小化。
+                    // 对应 Wails v3 Go 版本 webview_window.go 的 wails:drag:doubleclick 分派。
+                    // 必须在启动拖拽之前返回，否则双击的第二次按下会让窗口先跟手一下再最大化。
+                    if (e.detail === 2) {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        if (typeof window.__wails_titlebarDoubleClick__ === 'function') {
+                            window.__wails_titlebarDoubleClick__();
+                        }
+                        return;
+                    }
+
                     // Wails v3 边界检查：避免在滚动条区域触发拖拽。
                     // offsetX/Y 包含 padding，需减去 paddingLeft/Top 后与 clientWidth/Height 比较。
                     var target = e.target;
@@ -121,22 +133,32 @@ public static class DragRegionHelper
     /// 获取注册全局 __wails_startDrag__ 回调的 JavaScript 代码。
     /// 回调通过 chrome.webview.postMessage（Windows）或 window.webkit.messageHandlers（Linux）
     /// 向后端发送拖拽请求消息。后端在 WebMessageReceived 处理器中识别该消息并调用 StartDrag。
+    /// <para>
+    /// 同时注册 <c>__wails_titlebarDoubleClick__</c>：拖拽区域内的双击（<c>MouseEvent.detail === 2</c>）
+    /// 改发 <c>wails:drag:doubleclick</c>，后端按平台偏好切换最大化/最小化。
+    /// 对应 Wails v3 Go 版本 <c>webview_window.go:862-865</c> 的分派分支。
+    /// </para>
     /// </summary>
     /// <param name="windowId">窗口 ID，用于后端定位窗口实例。</param>
     /// <returns>注册回调的 JavaScript 代码字符串。</returns>
     public static string GetStartDragCallbackScript(uint windowId)
     {
         // 优先使用 chrome.webview.postMessage（WebView2），回退到 postMessage（WebKitGTK）。
-        // 消息使用 JSON 字符串格式，type 为 wails:drag 以区别于其他 IPC 消息。
+        // 消息使用 JSON 字符串格式，type 为 wails:drag / wails:drag:doubleclick 以区别于其他 IPC 消息。
         return $$"""
             (function() {
-                window.__wails_startDrag__ = function() {
-                    var payload = JSON.stringify({ type: 'wails:drag', windowId: {{windowId}} });
+                function post(payload) {
                     if (window.chrome && window.chrome.webview && window.chrome.webview.postMessage) {
                         window.chrome.webview.postMessage(payload);
                     } else if (window.__wails_postMessage__) {
                         window.__wails_postMessage__(payload);
                     }
+                }
+                window.__wails_startDrag__ = function() {
+                    post(JSON.stringify({ type: 'wails:drag', windowId: {{windowId}} }));
+                };
+                window.__wails_titlebarDoubleClick__ = function() {
+                    post(JSON.stringify({ type: 'wails:drag:doubleclick', windowId: {{windowId}} }));
                 };
             })();
         """;

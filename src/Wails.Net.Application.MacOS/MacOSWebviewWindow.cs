@@ -1595,13 +1595,24 @@ public sealed class MacOSWebviewWindow : IWebviewWindowImpl
     }
 
     /// <inheritdoc />
+    /// <remarks>
+    /// 对齐 Wails v3 Go 版本 <c>webview_window_darwin_shared.go</c> 的 <c>SetZoom</c>：
+    /// 非法值（<c>&lt;= 0</c>、<c>NaN</c>、<c>±Inf</c>）直接丢弃（WKWebView 会抛
+    /// <c>NSInvalidArgumentException</c>），无边框窗口的缩放值钳制到不低于 1.0。
+    /// <para>
+    /// 修复前这里使用全局门槛 <c>zoom &gt;= 1.0</c>，导致<b>有框窗口</b>缩小请求被静默忽略；
+    /// 现改为仅在无边框窗口下钳制，有框窗口可以正常缩小。
+    /// </para>
+    /// </remarks>
     public void SetZoom(double zoom)
     {
 #if MACOS
-        if (_webView is not null && zoom >= 1.0)
+        if (_webView is null || !ZoomValidator.TryNormalize(zoom, _options.Frameless, out var factor))
         {
-            _webView.Magnification = (nfloat)zoom;
+            return;
         }
+
+        _webView.Magnification = (nfloat)factor;
 #endif
     }
 
@@ -1698,7 +1709,78 @@ public sealed class MacOSWebviewWindow : IWebviewWindowImpl
     /// <param name="message">消息体字符串。</param>
     internal void HandleScriptMessage(string message)
     {
+        // 无边框拖拽区的双击消息先行拦截，避免进入通用 IPC 流程被当作未知命令丢弃。
+        // 对应 Wails v3 Go 版本 webview_window.go:862-865 的 wails:drag:doubleclick 分派。
+        if (TryHandleTitlebarDoubleClickMessage(message))
+        {
+            return;
+        }
+
         _ = HandleScriptMessageAsync(message);
+    }
+
+    /// <summary>
+    /// 尝试将消息识别为标题栏双击请求并执行（<c>{"type":"wails:drag:doubleclick","windowId":N}</c>）。
+    /// </summary>
+    /// <param name="message">前端消息体。</param>
+    /// <returns>已识别并处理返回 true，否则返回 false。</returns>
+    private bool TryHandleTitlebarDoubleClickMessage(string message)
+    {
+        const string doubleClickType = "wails:drag:doubleclick";
+
+        if (message.Length == 0 || !message.Contains(doubleClickType, StringComparison.Ordinal))
+        {
+            // 快速排除：绝大多数消息不是双击请求，避免每条 IPC 消息都做 JSON 解析。
+            return false;
+        }
+
+        try
+        {
+            using var doc = JsonDocument.Parse(message);
+            if (!doc.RootElement.TryGetProperty("type", out var typeProp)
+                || !string.Equals(typeProp.GetString(), doubleClickType, StringComparison.Ordinal))
+            {
+                return false;
+            }
+
+            if (doc.RootElement.TryGetProperty("windowId", out var windowIdProp)
+                && windowIdProp.TryGetUInt32(out var msgWindowId)
+                && msgWindowId != _id)
+            {
+                return false;
+            }
+
+            TitlebarDoubleClickHandler.Apply(this, ResolveTitlebarDoubleClickAction());
+            return true;
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// 解析当前系统的标题栏双击行为。
+    /// macOS 读取 <c>NSUserDefaults</c> 的 <c>AppleActionOnDoubleClick</c>（对应上游
+    /// <c>webview_window_darwin.go:49-53</c>）；读取失败或非 macOS 构建时回落为切换最大化。
+    /// </summary>
+    /// <returns>解析出的双击行为。</returns>
+    private static TitlebarDoubleClickAction ResolveTitlebarDoubleClickAction()
+    {
+#if MACOS
+        try
+        {
+            var preference = NSUserDefaults.StandardUserDefaults.StringForKey("AppleActionOnDoubleClick");
+            return TitlebarDoubleClickActionParser.Parse(preference);
+        }
+        catch
+        {
+            // 偏好读取失败时按 Maximize 兜底（与上游一致）。
+            return TitlebarDoubleClickAction.ToggleMaximise;
+        }
+#else
+        return TitlebarDoubleClickAction.ToggleMaximise;
+#endif
     }
 
     /// <summary>

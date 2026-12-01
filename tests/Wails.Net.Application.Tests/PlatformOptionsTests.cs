@@ -79,6 +79,9 @@ public sealed class PlatformOptionsTests
         await Assert.That(opts.EnabledFeatures).IsNull();
         await Assert.That(opts.DisabledFeatures).IsNull();
         await Assert.That(opts.WndClass).IsNull();
+
+        // WebviewGpuPolicy 为枚举（非 null），默认 Always 以保持既有行为（对应 Go 零值）。
+        await Assert.That(opts.WebviewGpuPolicy).IsEqualTo(WebviewGpuPolicy.Always);
     }
 
     /// <summary>
@@ -95,6 +98,7 @@ public sealed class PlatformOptionsTests
             EnabledFeatures = new List<string> { "FeatureA" },
             DisabledFeatures = new List<string> { "FeatureB" },
             WndClass = "WailsGtkWindow",
+            WebviewGpuPolicy = WebviewGpuPolicy.Never,
         };
 
         // 断言
@@ -107,6 +111,7 @@ public sealed class PlatformOptionsTests
         await Assert.That(opts.DisabledFeatures).Count().IsEqualTo(1);
         await Assert.That(opts.DisabledFeatures![0]).IsEqualTo("FeatureB");
         await Assert.That(opts.WndClass).IsEqualTo("WailsGtkWindow");
+        await Assert.That(opts.WebviewGpuPolicy).IsEqualTo(WebviewGpuPolicy.Never);
     }
 
     /// <summary>

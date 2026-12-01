@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Drawing;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -747,10 +748,17 @@ public sealed class Win32WebviewWindow : IWebviewWindowImpl, IDisposable
         // 设置 WebView2 边界为窗口客户区大小。
         UpdateBounds();
 
-        // 设置初始缩放。
+        // 设置初始缩放（走统一校验：非法配置值丢弃并记 Debug 日志，见 zoom.go 的 zoomFactor）。
         if (_options.Zoom != 1.0)
         {
-            _controller.ZoomFactor = _options.Zoom;
+            if (ZoomValidator.TryNormalize(_options.Zoom, _options.Frameless, out var initialZoom))
+            {
+                _controller.ZoomFactor = initialZoom;
+            }
+            else
+            {
+                Debug.WriteLine($"[Wails.Net] 忽略非法初始缩放值：{_options.Zoom}");
+            }
         }
 
         // 设置调试模式。
@@ -843,7 +851,7 @@ public sealed class Win32WebviewWindow : IWebviewWindowImpl, IDisposable
         _requestCancellationCdp?.Close();
 
         var cancellation = new WindowsRequestCancellation(
-            _webview, _requestCancellation.Token, app.Logger);
+            _webview, _requestCancellation.Token, app.Logger, app.DispatchOnMainThread);
         cancellation.Start();
         _requestCancellationCdp = cancellation;
     }
@@ -1577,7 +1585,9 @@ public sealed class Win32WebviewWindow : IWebviewWindowImpl, IDisposable
             }
 
             var typeValue = typeProp.GetString();
-            if (!string.Equals(typeValue, DragMessageType, StringComparison.Ordinal))
+            var isDrag = string.Equals(typeValue, DragMessageType, StringComparison.Ordinal);
+            var isDoubleClick = string.Equals(typeValue, TitlebarDoubleClickMessageType, StringComparison.Ordinal);
+            if (!isDrag && !isDoubleClick)
             {
                 return false;
             }
@@ -1588,6 +1598,13 @@ public sealed class Win32WebviewWindow : IWebviewWindowImpl, IDisposable
                 msgWindowId != _id)
             {
                 return false;
+            }
+
+            if (isDoubleClick)
+            {
+                // 无边框窗口自定义标题栏的双击：Windows 恒为切换最大化（无系统偏好概念）。
+                TitlebarDoubleClickHandler.Apply(this, TitlebarDoubleClickAction.ToggleMaximise);
+                return true;
             }
 
             StartDrag();
@@ -1606,6 +1623,13 @@ public sealed class Win32WebviewWindow : IWebviewWindowImpl, IDisposable
     /// 触发后端 StartDrag 调用。
     /// </summary>
     private const string DragMessageType = "wails:drag";
+
+    /// <summary>
+    /// 标题栏双击消息类型常量，与 <see cref="DragRegionHelper.GetStartDragCallbackScript"/> 中
+    /// 注入的 <c>__wails_titlebarDoubleClick__</c> 约定一致。
+    /// 对应 Wails v3 Go 版本 <c>webview_window.go:862-865</c> 的 <c>wails:drag:doubleclick</c> 分派。
+    /// </summary>
+    private const string TitlebarDoubleClickMessageType = "wails:drag:doubleclick";
 
     /// <summary>
     /// 处理 WebView2 NavigationCompleted 事件。
@@ -3037,30 +3061,44 @@ public sealed class Win32WebviewWindow : IWebviewWindowImpl, IDisposable
     }
 
     /// <inheritdoc />
+    /// <remarks>
+    /// 对齐 Wails v3 Go 版本 <c>webview_window_windows.go</c> 的 <c>SetZoom</c>：
+    /// 非法值（<c>&lt;= 0</c>、<c>NaN</c>、<c>±Inf</c>）直接丢弃（WebView2 会抛
+    /// <see cref="ArgumentException"/>），无边框窗口的缩放值钳制到不低于 1.0。
+    /// </remarks>
     public void SetZoom(float zoom)
     {
-        if (_controller is not null)
+        if (_controller is null || !ZoomValidator.TryNormalize(zoom, _options.Frameless, out var factor))
         {
-            _controller.ZoomFactor = zoom;
+            return;
         }
+
+        _controller.ZoomFactor = factor;
     }
 
     /// <summary>
     /// 设置缩放比例（double 重载）。
     /// </summary>
     /// <param name="zoom">缩放比例。</param>
+    /// <remarks>与 <see cref="SetZoom(float)"/> 共用 <see cref="ZoomValidator"/> 的校验规则。</remarks>
     public void SetZoom(double zoom)
     {
-        if (_controller is not null)
+        if (_controller is null || !ZoomValidator.TryNormalize(zoom, _options.Frameless, out var factor))
         {
-            _controller.ZoomFactor = zoom;
+            return;
         }
+
+        _controller.ZoomFactor = factor;
     }
 
     /// <inheritdoc />
+    /// <remarks>
+    /// 与 <see cref="SetZoom(float)"/> 的差异：缩放「级别」在上游没有对应 API（WebView2 只暴露
+    /// 比例 <c>ZoomFactor</c>），因此这里仅做值域守卫，<b>不</b>套用无边框窗口的钳制规则。
+    /// </remarks>
     public void SetZoomLevel(float level)
     {
-        if (_controller is not null)
+        if (_controller is not null && float.IsFinite(level) && level > 0)
         {
             _controller.ZoomFactor = level;
         }

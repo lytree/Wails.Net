@@ -284,9 +284,12 @@ public sealed class LinuxSystemTray : ISystemTrayImpl, IDisposable
     }
 
     /// <inheritdoc />
+    /// <remarks>
+    /// 与 macOS 实现保持一致：先剥离 ANSI 转义序列（GTK 托盘标题按纯文本渲染）。
+    /// </remarks>
     public void SetLabel(string label)
     {
-        _label = label ?? string.Empty;
+        _label = AnsiStripper.Strip(label);
         if (_trayWindow is not null && !string.IsNullOrEmpty(_label))
         {
             _trayWindow.SetTitle(_label);

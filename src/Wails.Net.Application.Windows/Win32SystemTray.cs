@@ -324,9 +324,12 @@ public sealed class Win32SystemTray : ISystemTrayImpl, IDisposable
     }
 
     /// <inheritdoc />
+    /// <remarks>
+    /// 与 macOS 实现保持一致：先剥离 ANSI 转义序列（Windows 工具栏标签不支持富文本颜色）。
+    /// </remarks>
     public void SetLabel(string label)
     {
-        _label = label ?? string.Empty;
+        _label = Wails.Net.Application.Platform.AnsiStripper.Strip(label);
     }
 
     /// <inheritdoc />

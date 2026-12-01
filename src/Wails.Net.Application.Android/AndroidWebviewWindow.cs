@@ -463,11 +463,20 @@ public sealed class AndroidWebviewWindow : IWebviewWindowImpl
     }
 
     /// <inheritdoc />
+    /// <remarks>
+    /// Android 无 frameless 拖拽热区语义，因此不做 frameless 钳制（<c>frameless: false</c>），
+    /// 但仍对齐上游 <c>zoom.go</c> 的值域校验：非法值（<c>&lt;= 0</c>、<c>NaN</c>、<c>±Inf</c>）直接丢弃。
+    /// </remarks>
     public void SetZoom(float zoom)
     {
-        _zoom = zoom;
+        if (!ZoomValidator.TryNormalize(zoom, frameless: false, out var factor))
+        {
+            return;
+        }
+
+        _zoom = (float)factor;
         // Android WebView 无直接 SetZoom 方法，通过 CSS zoom 样式实现缩放。
-        _webView?.EvaluateJavascript($"document.body.style.zoom = '{zoom}'", null);
+        _webView?.EvaluateJavascript($"document.body.style.zoom = '{factor}'", null);
     }
 
     /// <inheritdoc />

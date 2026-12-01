@@ -22,6 +22,8 @@
     <InternalsVisibleTo Include="Wails.Net.Application.Windows" />
     <InternalsVisibleTo Include="Wails.Net.Application.Linux" />
     <InternalsVisibleTo Include="Wails.Net.Application.MacOS" />
+    <!-- FIX-01：Android 窗口需要访问 ZoomValidator（缩放值域校验） -->
+    <InternalsVisibleTo Include="Wails.Net.Application.Android" />
   </ItemGroup>
 
   <ItemGroup>

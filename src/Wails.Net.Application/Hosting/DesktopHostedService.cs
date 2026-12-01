@@ -1,7 +1,23 @@
+using System.Runtime.CompilerServices;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using Wails.Net.Application.Diagnostics;
+using Wails.Net.Application.Options;
 
 namespace Wails.Net.Application.Hosting;
+
+/// <summary>
+/// 未处理异常的上报来源，用于选择默认日志文案。
+/// 对应 Go <c>panic_handler.go</c> 中两类全局异常入口。
+/// </summary>
+internal enum PanicOrigin
+{
+    /// <summary><see cref="AppDomain.UnhandledException"/>。</summary>
+    UnhandledException,
+
+    /// <summary><see cref="TaskScheduler.UnobservedTaskException"/>。</summary>
+    UnobservedTaskException
+}
 
 /// <summary>
 /// 桌面应用宿主服务，将现有 <see cref="Application"/> 生命周期适配为 <see cref="IHostedService"/>。
@@ -19,6 +35,15 @@ internal sealed class DesktopHostedService : IHostedService, IDisposable
     private readonly Application _application;
     private readonly IHostApplicationLifetime _lifetime;
     private Thread? _uiThread;
+
+    /// <summary>
+    /// 已上报的异常集合，用于「同一异常经 AppDomain 与 TaskScheduler 各上报一次」时的去重。
+    /// 键为异常实例（引用相等），不阻止异常被回收。
+    /// </summary>
+    private readonly ConditionalWeakTable<Exception, object> _reportedPanics = new();
+
+    /// <summary>去重表的占位值（<see cref="ConditionalWeakTable{TKey, TValue}"/> 需要非 null 值）。</summary>
+    private static readonly object _panicMarker = new();
 
     /// <summary>
     /// 构造函数，由 DI 容器注入依赖。
@@ -112,23 +137,83 @@ internal sealed class DesktopHostedService : IHostedService, IDisposable
     /// 注册全局异常处理器，捕获两类未处理异常：
     /// 1. <see cref="AppDomain.UnhandledException"/> — CLR 未捕获的异常（所有线程）。
     /// 2. <see cref="TaskScheduler.UnobservedTaskException"/> — 未观察的 Task 异常。
-    /// 所有异常通过 <see cref="ILogger"/> 记录为错误级别日志，便于诊断问题。
+    /// 两者统一交给 <see cref="ReportPanic"/>：设置了 <see cref="ApplicationOptions.PanicHandler"/>
+    /// 时由它接管上报，否则写默认错误日志（保持改造前的日志行为与文案）。
+    /// 对应 Wails v3 Go 版本 <c>v3/pkg/application/panic_handler.go</c> 的 <c>processPanic</c>。
     /// </summary>
     private void RegisterGlobalExceptionHandlers()
     {
         // AppDomain 级未处理异常：捕获所有线程抛出的未处理异常。
         AppDomain.CurrentDomain.UnhandledException += (_, e) =>
         {
-            var ex = e.ExceptionObject as Exception;
-            _logger.LogError(ex, "全局未处理异常 (IsTerminating={IsTerminating})", e.IsTerminating);
+            ReportPanic(e.ExceptionObject as Exception, PanicOrigin.UnhandledException, e.IsTerminating);
         };
 
         // TaskScheduler 未观察异常：Task 中抛出但未被 await/检查 的异常。
         TaskScheduler.UnobservedTaskException += (_, e) =>
         {
-            _logger.LogError(e.Exception, "未观察的 Task 异常");
+            ReportPanic(e.Exception, PanicOrigin.UnobservedTaskException, isTerminating: false);
             e.SetObserved(); // 标记已观察，防止进程被强制终止
         };
+    }
+
+    /// <summary>
+    /// 上报一次未处理异常（对应 Go <c>processPanic</c>）。
+    /// <para>
+    /// 同一异常可能先后经 <c>AppDomain</c> 与 <c>TaskScheduler</c> 上报，因此按异常实例去重，
+    /// 避免第三方上报端重复计数。
+    /// </para>
+    /// </summary>
+    /// <param name="exception">异常实例；<c>AppDomain</c> 上报非异常对象时为 null（此时只记日志）。</param>
+    /// <param name="origin">上报来源，决定默认日志文案。</param>
+    /// <param name="isTerminating">CLR 是否即将终止进程（仅 <see cref="PanicOrigin.UnhandledException"/> 有意义）。</param>
+    /// <returns>本次调用是否真正上报（被去重或参数为空时返回 false）。</returns>
+    internal bool ReportPanic(Exception? exception, PanicOrigin origin, bool isTerminating)
+    {
+        if (exception is null)
+        {
+            _logger.LogError("未处理异常的上报对象不是 Exception 实例（IsTerminating={IsTerminating}）", isTerminating);
+            return false;
+        }
+
+        // 去重：ConditionalWeakTable 以引用相等为键，且不阻止异常被回收。
+        if (!_reportedPanics.TryAdd(exception, _panicMarker))
+        {
+            return false;
+        }
+
+        var handler = _application.Options.PanicHandler;
+        if (handler is not null)
+        {
+            var details = new PanicDetails(
+                exception,
+                exception.StackTrace ?? exception.ToString(),
+                Environment.StackTrace);
+
+            try
+            {
+                handler(details);
+            }
+            catch (Exception hookException)
+            {
+                // 钩子自身异常绝不允许外溢（此处可能已在终止路径上）。
+                _logger.LogError(hookException, "PanicHandler 抛异常，已忽略");
+            }
+
+            return true;
+        }
+
+        // 默认处理器：文案与改造前完全一致，避免破坏既有日志检索。
+        if (origin == PanicOrigin.UnobservedTaskException)
+        {
+            _logger.LogError(exception, "未观察的 Task 异常");
+        }
+        else
+        {
+            _logger.LogError(exception, "全局未处理异常 (IsTerminating={IsTerminating})", isTerminating);
+        }
+
+        return true;
     }
 
     /// <summary>

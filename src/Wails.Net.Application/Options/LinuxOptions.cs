@@ -39,4 +39,18 @@ public class LinuxOptions
     /// 默认为 <c>WailsWebviewWindow</c>。
     /// </summary>
     public string? WndClass { get; set; }
+
+    /// <summary>
+    /// WebView 的硬件加速（GPU）策略。
+    /// 对应 Wails v3 Go 版本 <c>webview_window_options.go:889-899</c> 的
+    /// <c>LinuxOptions.WebviewGpuPolicy</c>，通过 WebKitGTK 的
+    /// <c>webkit_settings_set_hardware_acceleration_policy</c> 应用。
+    /// <para>
+    /// 默认 <see cref="WebviewGpuPolicy.Always"/>（与 Go 零值一致），不改变既有行为。
+    /// 在虚拟机或远程桌面中可设为 <see cref="WebviewGpuPolicy.Never"/> 关闭硬件加速。
+    /// 注意：本项目使用 WebKitGTK 6.0（GTK4），<see cref="WebviewGpuPolicy.OnDemand"/> 已被上游移除，
+    /// 实际按 <see cref="WebviewGpuPolicy.Always"/> 处理。
+    /// </para>
+    /// </summary>
+    public WebviewGpuPolicy WebviewGpuPolicy { get; set; } = WebviewGpuPolicy.Always;
 }
