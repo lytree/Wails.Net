@@ -60,6 +60,12 @@ public sealed class SecurityConfig
     public string? Csp { get; set; }
 
     /// <summary>
+    /// 允许在 WebView 主框架中导航的外部 URL 模式列表；为空表示不限制外部导航。
+    /// 支持 <c>*</c> 通配符，精确的 http(s) 来源自动匹配其全部子路径。
+    /// </summary>
+    public List<string>? AllowedUrls { get; set; }
+
+    /// <summary>
     /// 能力文件目录（默认 capabilities/，相对 AppContext.BaseDirectory）。
     /// 对应 Tauri v2 的 capabilities 目录。
     /// </summary>

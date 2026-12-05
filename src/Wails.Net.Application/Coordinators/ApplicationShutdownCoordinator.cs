@@ -181,7 +181,8 @@ internal sealed class ApplicationShutdownCoordinator
         {
             try
             {
-                window.Close();
+                // 应用退出已完成决策，业务关闭钩子不得中断强制清理。
+                window.ForceClose();
             }
             catch
             {

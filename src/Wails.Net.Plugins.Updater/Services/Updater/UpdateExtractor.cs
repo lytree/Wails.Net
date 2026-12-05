@@ -111,10 +111,56 @@ public static class UpdateExtractor
             }
         }
 
-        // 非安装包格式，使用 helper 进程进行直接文件替换
+        // 非安装包格式仅支持单文件可执行更新。若发布目录还包含 DLL、wwwroot 等文件，
+        // 只替换主程序会得到新旧文件混用，必须在退出当前进程前明确拒绝。
         var targetPath = Environment.ProcessPath
             ?? throw new InvalidOperationException("无法确定当前进程可执行文件路径。");
+        EnsureSingleFileRelease(targetPath, extractedPath);
         HelperProcess.RelaunchAsHelper(extractedPath, targetPath);
+    }
+
+    /// <summary>
+    /// 校验当前发布形态是否为单文件可执行程序。
+    /// </summary>
+    /// <param name="targetPath">当前进程可执行文件路径。</param>
+    /// <param name="updateFile">待替换的新可执行文件路径。</param>
+    /// <exception cref="NotSupportedException">当前目录存在随应用发布的配套文件。</exception>
+    private static void EnsureSingleFileRelease(string targetPath, string updateFile)
+    {
+        var targetDirectory = Path.GetDirectoryName(targetPath);
+        if (string.IsNullOrEmpty(targetDirectory))
+        {
+            return;
+        }
+
+        // 开发/测试环境的 bin 目录天然包含大量依赖；不能因此误报。
+        // 仅在目标目录存在与主程序同名的 .dll/.deps.json/.runtimeconfig.json，
+        // 或更新载荷旁边仍有其他发布文件时拒绝，避免把日志、下载目录等用户文件当作依赖。
+        var targetBase = Path.GetFileNameWithoutExtension(targetPath);
+        var sidecars = new[]
+        {
+            Path.Combine(targetDirectory, targetBase + ".dll"),
+            Path.Combine(targetDirectory, targetBase + ".deps.json"),
+            Path.Combine(targetDirectory, targetBase + ".runtimeconfig.json"),
+        };
+
+        if (sidecars.Any(File.Exists))
+        {
+            throw new NotSupportedException(
+                "当前发布包含多文件运行时依赖，直接替换主可执行文件不受支持；请使用安装包或整目录更新。");
+        }
+
+        var updateDirectory = Path.GetDirectoryName(updateFile);
+        if (!string.IsNullOrEmpty(updateDirectory))
+        {
+            var payloadFiles = Directory.EnumerateFiles(updateDirectory, "*", SearchOption.AllDirectories).ToArray();
+            if (payloadFiles.Length != 1
+                || !string.Equals(payloadFiles[0], updateFile, StringComparison.OrdinalIgnoreCase))
+            {
+                throw new NotSupportedException(
+                    "更新载荷包含主程序以外的文件，直接单文件替换无法完整应用此更新；请使用安装包或整目录更新。");
+            }
+        }
     }
 
     /// <summary>

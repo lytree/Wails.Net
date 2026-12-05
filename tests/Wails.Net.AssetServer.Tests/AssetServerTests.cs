@@ -664,6 +664,35 @@ public sealed class AssetServerTests
     }
 
     [Test]
+    public async Task ServeAsync_DisabledWindowCsp_DoesNotFallBackToGlobal()
+    {
+        var html = Encoding.UTF8.GetBytes("<html><head></head><body></body></html>");
+        var server = new StubAssetServer(_ => html);
+        server.SetCspHeader("default-src 'self'");
+        server.SetCspHeaderForWindow("main", string.Empty);
+
+        var disabledResult = await server.ServeAsync("/index.html", "main");
+        var otherResult = await server.ServeAsync("/index.html", "other");
+
+        await Assert.That(disabledResult).IsEqualTo(html);
+        await Assert.That(Encoding.UTF8.GetString(otherResult)).Contains("default-src 'self'");
+    }
+
+    [Test]
+    public async Task ServeAsync_NullWindowCsp_RemovesOverrideAndRestoresGlobalFallback()
+    {
+        var html = Encoding.UTF8.GetBytes("<html><head></head><body></body></html>");
+        var server = new StubAssetServer(_ => html);
+        server.SetCspHeader("default-src 'self'");
+        server.SetCspHeaderForWindow("main", string.Empty);
+        server.SetCspHeaderForWindow("main", null);
+
+        var result = await server.ServeAsync("/index.html", "main");
+
+        await Assert.That(Encoding.UTF8.GetString(result)).Contains("default-src 'self'");
+    }
+
+    [Test]
     public async Task ServeAsync_WithWindowName_NoCspConfigured_ReturnsRawContent()
     {
         var html = Encoding.UTF8.GetBytes("<html><head></head><body></body></html>");

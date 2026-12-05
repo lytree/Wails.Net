@@ -112,4 +112,124 @@ public sealed class MenuTests
         // 断言
         await Assert.That(id1).IsNotEqualTo(id2);
     }
+
+    [Test]
+    public async Task Update_NoImpl_DoesNotThrow()
+    {
+        // 安排
+        var menu = new Menu();
+
+        // 操作（无平台实现时应为无害 no-op）
+        menu.Update();
+
+        // 断言
+        await Assert.That(menu.Impl).IsNull();
+    }
+
+    [Test]
+    public async Task Update_WithImpl_InvokesImplUpdateOnce()
+    {
+        // 安排
+        var menu = new Menu();
+        var impl = new RecordingMenuImpl();
+        menu.Impl = impl;
+
+        // 操作
+        menu.Update();
+
+        // 断言
+        await Assert.That(impl.UpdateCount).IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task Append_WithImpl_DelegatesToAddMenuItem()
+    {
+        // 安排
+        var menu = new Menu();
+        var impl = new RecordingMenuImpl();
+        menu.Impl = impl;
+
+        // 操作
+        var item = menu.AddMenuItem("Open");
+
+        // 断言
+        await Assert.That(impl.Added).IsNotNull();
+        await Assert.That(impl.Added!.Count).IsEqualTo(1);
+        await Assert.That(impl.Added![0]).IsSameReferenceAs(item);
+    }
+
+    [Test]
+    public async Task Clear_WithImpl_DelegatesToRemoveMenuItem()
+    {
+        // 安排
+        var menu = new Menu();
+        var impl = new RecordingMenuImpl();
+        menu.Impl = impl;
+        menu.AddMenuItem("Open");
+        menu.AddMenuItem("Close");
+
+        // 操作
+        menu.Clear();
+
+        // 断言
+        await Assert.That(impl.Removed.Count).IsEqualTo(2);
+        await Assert.That(menu.Items.Count).IsEqualTo(0);
+    }
+
+    /// <summary>
+    /// 记录调用的菜单平台实现，用于验证 <see cref="Menu"/> 到 <see cref="IMenuImpl"/> 的委托。
+    /// </summary>
+    private sealed class RecordingMenuImpl : IMenuImpl
+    {
+        /// <summary>Update 调用次数。</summary>
+        public int UpdateCount { get; private set; }
+
+        /// <summary>通过 AddMenuItem 添加的菜单项。</summary>
+        public List<MenuItem> Added { get; } = new();
+
+        /// <summary>通过 RemoveMenuItem 移除的菜单项。</summary>
+        public List<MenuItem> Removed { get; } = new();
+
+        /// <inheritdoc />
+        public void Show() { }
+
+        /// <inheritdoc />
+        public void Hide() { }
+
+        /// <inheritdoc />
+        public void AddMenuItem(MenuItem item, int position) => Added.Add(item);
+
+        /// <inheritdoc />
+        public void RemoveMenuItem(MenuItem item) => Removed.Add(item);
+
+        /// <inheritdoc />
+        public void UpdateMenuItem(MenuItem item) { }
+
+        /// <inheritdoc />
+        public void Update() => UpdateCount++;
+
+        /// <inheritdoc />
+        public void AddSubmenu(Menu submenu, int position) { }
+
+        /// <inheritdoc />
+        public void Destroy() { }
+
+        /// <inheritdoc />
+        public void SetLabel(string label) { }
+
+        /// <inheritdoc />
+        public void SetEnabled(bool enabled) { }
+
+        /// <inheritdoc />
+        public void SetChecked(bool @checked) { }
+
+        /// <inheritdoc />
+        public void SetAccelerator(string accelerator) { }
+
+        /// <inheritdoc />
+        public void SetBitmap(byte[]? bitmap) { }
+
+        /// <inheritdoc />
+        public void ApplyRole(MenuItem item, Wails.Net.Application.Windows.IWebviewWindowImpl? window) { }
+    }
 }

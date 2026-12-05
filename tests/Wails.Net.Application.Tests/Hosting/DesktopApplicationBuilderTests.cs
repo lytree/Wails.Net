@@ -8,6 +8,7 @@ using Wails.Net.Application.Hosting;
 using Wails.Net.Application.Options;
 using Wails.Net.Application.Platform;
 using Wails.Net.Application.Plugins;
+using Wails.Net.Application.Security;
 
 namespace Wails.Net.Application.Tests.Hosting;
 
@@ -58,6 +59,41 @@ public sealed class DesktopApplicationBuilderTests
 
         // 断言
         await Assert.That(app.Name).IsEqualTo("CustomApp");
+    }
+
+    [Test]
+    public async Task Build_AppliesConfigureApplicationOptions()
+    {
+        var builder = DesktopApplicationBuilder.CreateBuilder();
+        builder.Services.Configure<ApplicationOptions>(options =>
+        {
+            options.Name = "ConfiguredName";
+            options.Csp = new CspOptions { RawHeader = "default-src 'none'" };
+            options.AllowedUrls = new UrlWhitelist();
+            options.AllowedUrls.Add("https://allowed.example.com");
+        });
+
+        var app = builder.Build();
+
+        await Assert.That(app.Application.Options.Name).IsEqualTo("ConfiguredName");
+        await Assert.That(app.Application.Options.Csp!.BuildHeader()).IsEqualTo("default-src 'none'");
+        await Assert.That(app.Application.Options.AllowedUrls!.IsAllowed("https://allowed.example.com/path")).IsTrue();
+        await Assert.That(app.Application.NavigationPolicy.IsAllowed("https://denied.example.com")).IsFalse();
+    }
+
+    [Test]
+    public async Task Build_MapsSecurityAllowedUrlsAndRawCspFromConfiguration()
+    {
+        var builder = DesktopApplicationBuilder.CreateBuilder();
+        builder.Configuration["Wails:App:Security:Csp"] = "default-src 'self'; frame-ancestors 'none'";
+        builder.Configuration["Wails:App:Security:AllowedUrls:0"] = "https://allowed.example.com";
+
+        var app = builder.Build();
+
+        await Assert.That(app.Application.Options.Csp!.BuildHeader())
+            .IsEqualTo("default-src 'self'; frame-ancestors 'none'");
+        await Assert.That(app.Application.Options.AllowedUrls!.IsAllowed("https://allowed.example.com/docs")).IsTrue();
+        await Assert.That(app.Application.NavigationPolicy.IsAllowed("https://denied.example.com")).IsFalse();
     }
 
     [Test]

@@ -437,6 +437,12 @@ public class UpdaterService : IServiceStartup, IServiceShutdown
 
         try
         {
+            // 下载后到安装前文件可能被替换；解压前再次核对清单长度与 SHA256。
+            if (manifest is not null)
+            {
+                await VerifyArchiveBeforeInstallAsync(archivePath, manifest, cancellationToken);
+            }
+
             // 签名验证（如果启用）
             if (_config.VerifySignature)
             {
@@ -485,6 +491,39 @@ public class UpdaterService : IServiceStartup, IServiceShutdown
         {
             EmitEvent(UpdateEvents.UpdaterEventInstallError, ex.Message);
             throw;
+        }
+    }
+
+    /// <summary>
+    /// 安装前复核归档长度与可选 SHA256，防止下载完成后文件被替换或截断。
+    /// </summary>
+    private async Task VerifyArchiveBeforeInstallAsync(
+        string archivePath,
+        UpdateManifest manifest,
+        CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+
+        if (manifest.ContentLength is { } expectedLength and >= 0)
+        {
+            var actualLength = new FileInfo(archivePath).Length;
+            if (actualLength != expectedLength)
+            {
+                throw new InvalidDataException(
+                    $"更新包长度与清单不一致：预期 {expectedLength} 字节，实际 {actualLength} 字节。");
+            }
+        }
+
+        if (_config.DisableChecksumVerification || string.IsNullOrWhiteSpace(manifest.Checksum))
+        {
+            return;
+        }
+
+        var downloader = _downloader
+            ?? new UpdateDownloader(_httpClient, _config.Headers, _config.DisableChecksumVerification);
+        if (!await downloader.VerifyChecksumAsync(archivePath, manifest.Checksum))
+        {
+            throw new InvalidDataException("安装前校验失败：更新包 SHA256 与清单不匹配。");
         }
     }
 

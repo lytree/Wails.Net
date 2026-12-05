@@ -96,19 +96,42 @@ public sealed class DesktopApplicationBuilder
         // 注册 Wails.Net 核心管理器（EventProcessor、BindingManager、WindowManager 等）和内置服务
         Services.AddWailsCore();
 
-        // 注册 ApplicationOptions 为工厂单例，从 IOptionsMonitor<DesktopHostOptions> 映射字段。
-        // 使用 IOptionsMonitor<T> 而非 IOptions<T>，支持配置热重载（OnChange 通知）。
-        // 对应 AGENTS.md §1.1.1 技术选型：配置使用 Microsoft.Extensions.Options 全栈。
-        Services.AddSingleton(sp =>
-        {
-            var desktopOpts = sp.GetRequiredService<IOptionsMonitor<DesktopHostOptions>>().CurrentValue;
-            return new ApplicationOptions
+        // 通过标准 Options 管道映射 DesktopHostOptions -> ApplicationOptions。
+        // 用户通过 Services.Configure<ApplicationOptions> 注册的后配置会在映射之后执行并生效；
+        // 再以单例形式提供 ApplicationOptions，保持 Application 的既有构造与解析方式。
+        Services.AddOptions<ApplicationOptions>()
+            .Configure<IOptions<DesktopHostOptions>>((applicationOptions, desktopOptions) =>
             {
-                Name = desktopOpts.ApplicationName,
-                SingleInstance = desktopOpts.SingleInstance,
-                Frameless = desktopOpts.Window.Frameless,
-            };
-        });
+                var desktopOpts = desktopOptions.Value;
+                applicationOptions.Name = desktopOpts.ApplicationName;
+                applicationOptions.SingleInstance = desktopOpts.SingleInstance;
+                applicationOptions.Frameless = desktopOpts.Window.Frameless;
+
+                // 将配置文件中的原始 CSP 字符串纳入统一 CspOptions，避免存在两套互不相干的配置模型。
+                // 仅在调用方未通过 ApplicationOptions.Csp 提供配置时设置，代码配置优先。
+                if (applicationOptions.Csp is null &&
+                    !string.IsNullOrWhiteSpace(desktopOpts.App?.Security?.Csp))
+                {
+                    applicationOptions.Csp = new Security.CspOptions
+                    {
+                        RawHeader = desktopOpts.App.Security.Csp,
+                    };
+                }
+
+                var allowedUrls = desktopOpts.App?.Security?.AllowedUrls;
+                if (allowedUrls is { Count: > 0 } && applicationOptions.AllowedUrls is null)
+                {
+                    applicationOptions.AllowedUrls = new UrlWhitelist();
+                    foreach (var pattern in allowedUrls)
+                    {
+                        if (!string.IsNullOrWhiteSpace(pattern))
+                        {
+                            applicationOptions.AllowedUrls.Add(pattern);
+                        }
+                    }
+                }
+            });
+        Services.AddSingleton(sp => sp.GetRequiredService<IOptions<ApplicationOptions>>().Value);
 
         // 注册 Application 为工厂单例（R1-1 DI 构造注入）。
         // 通过 DI 解析 BindingManager、EventProcessor 与 IServiceProvider，
@@ -307,13 +330,9 @@ public sealed class DesktopApplicationBuilder
         }
 
         // 注入全局 CSP 到 AssetServer（P0-4：原为死代码，现统一接入）
-        // 对应 Tauri v2 的 app.csp 配置，作为未指定窗口级 CSP 时的回退
-        // 来源：appsettings.json "Wails":"App":"Security":"Csp"（字符串形式的 CSP 头部）
-        if (application.AssetServer is not null &&
-            !string.IsNullOrWhiteSpace(desktopOpts.App?.Security?.Csp))
-        {
-            application.AssetServer.SetCspHeader(desktopOpts.App!.Security!.Csp);
-        }
+        // 应用级 CSP 统一由 ApplicationOptions.Csp 提供，并在 AssetServer 挂载/替换时重放。
+        application.ApplyApplicationCsp();
+        application.ConfigureNavigationPolicy(desktopOpts.DevServerUrl);
 
         // 加载能力文件（Tauri v2 风格的 capabilities/*.json）
         // 必须在窗口创建前完成，确保权限已就绪

@@ -260,6 +260,69 @@ jobs:
       - name: 运行 Testing 包测试
         run: dotnet run --project tests/Wails.Net.Testing.Tests/Wails.Net.Testing.Tests.csproj --no-build -c Release
 
+  # 其余无 GUI 的托管测试项目按项目并行展开，避免新增测试项目后只能靠人工记得接入 CI。
+  # Application/CLI/AssetServer/Testing 已由上一作业覆盖；平台项目、GUI 契约类库和
+  # Android 应用形态测试由各自作业处理，不在此矩阵重复。
+  test-managed:
+    name: 测试托管组件 (${{ matrix.project }})
+    runs-on: windows-latest
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        project:
+          - Wails.Net.Errors.Tests
+          - Wails.Net.Events.Tests
+          - Wails.Net.SourceGenerators.Tests
+          - Wails.Net.Plugins.Appinfo.Tests
+          - Wails.Net.Plugins.Cli.Tests
+          - Wails.Net.Plugins.Cookie.Tests
+          - Wails.Net.Plugins.FileSystem.Tests
+          - Wails.Net.Plugins.FsWatch.Tests
+          - Wails.Net.Plugins.Http.Tests
+          - Wails.Net.Plugins.Keychain.Tests
+          - Wails.Net.Plugins.Localhost.Tests
+          - Wails.Net.Plugins.Localization.Tests
+          - Wails.Net.Plugins.Mobile.Tests
+          - Wails.Net.Plugins.Opener.Tests
+          - Wails.Net.Plugins.Osinfo.Tests
+          - Wails.Net.Plugins.Path.Tests
+          - Wails.Net.Plugins.PersistedScope.Tests
+          - Wails.Net.Plugins.Process.Tests
+          - Wails.Net.Plugins.Shell.Tests
+          - Wails.Net.Plugins.Sql.Tests
+          - Wails.Net.Plugins.Store.Tests
+          - Wails.Net.Plugins.Stronghold.Tests
+          - Wails.Net.Plugins.Updater.Tests
+          - Wails.Net.Plugins.Upload.Tests
+          - Wails.Net.Plugins.Websocket.Tests
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v7
+
+      - name: 设置 .NET SDK
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: 缓存 NuGet 包
+        uses: actions/cache@v6
+        with:
+          path: ~/.nuget/packages
+          key: ${{ runner.os }}-nuget-${{ hashFiles('Directory.Packages.props') }}
+          restore-keys: |
+            ${{ runner.os }}-nuget-
+
+      - name: 下载构建产物
+        uses: actions/download-artifact@v8
+        with:
+          name: build-output
+
+      # TUnit 项目使用 Microsoft.Testing.Platform；统一用 dotnet run 而非 dotnet test。
+      # 不向 dotnet run 传 --nologo（会被转发给测试运行器并报未知选项）。
+      - name: 运行 ${{ matrix.project }}
+        run: dotnet run --project tests/${{ matrix.project }}/${{ matrix.project }}.csproj --no-build -c Release
+
   # Windows 平台测试（依赖 Win32 API、注册表、WinForms 剪贴板）
   test-windows:
     name: 测试 (Windows 平台)
@@ -363,6 +426,33 @@ jobs:
 
       - name: 运行 Linux 平台测试
         run: dotnet run --project tests/Wails.Net.Application.Linux.Tests/Wails.Net.Application.Linux.Tests.csproj --no-build -c Release
+
+  # macOS 完整 AppKit/WKWebView 分支编译守门。Windows job 只能验证 net10.0 降级骨架，
+  # 无法发现 MACOS 条件编译内的 Delegate/选择器签名错误；此作业只构建完整平台 TFM，
+  # GUI 行为仍需在带桌面会话的自托管 macOS runner 上验证。
+  test-macos-native:
+    name: 构建 (macOS AppKit)
+    runs-on: macos-latest
+    needs: build
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v7
+
+      - name: 设置 .NET SDK
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: 缓存 NuGet 包
+        uses: actions/cache@v6
+        with:
+          path: ~/.nuget/packages
+          key: ${{ runner.os }}-nuget-${{ hashFiles('Directory.Packages.props') }}
+          restore-keys: |
+            ${{ runner.os }}-nuget-
+
+      - name: 构建完整 macOS 平台实现
+        run: dotnet build src/Wails.Net.Application.MacOS/Wails.Net.Application.MacOS.csproj -c Release -f net10.0-macos -p:SkipFrontendBuild=true
 
   # Android 平台测试（需 android 工作负载，允许失败）
   test-android:

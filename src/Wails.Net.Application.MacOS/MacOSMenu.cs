@@ -46,6 +46,8 @@ public sealed class MacOSMenu : IMenuImpl, IDisposable
     public MacOSMenu(Menu menu)
     {
         _menu = menu;
+        // 回写平台实现，使 Menu.Update()/Append/Remove/Clear 能驱动 NSMenu 重建。
+        _menu.Impl = this;
         Rebuild();
 
         // 挂载平台实现：此后 Menu.Append / Menu.Remove / Menu.Update 会触发 NSMenu 重建。
@@ -86,6 +88,12 @@ public sealed class MacOSMenu : IMenuImpl, IDisposable
 
     /// <inheritdoc />
     public void UpdateMenuItem(MenuItem item)
+    {
+        Rebuild();
+    }
+
+    /// <inheritdoc />
+    public void Update()
     {
         Rebuild();
     }

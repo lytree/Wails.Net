@@ -196,111 +196,15 @@ public sealed class Win32KeyBindingManager : IKeyBindingManager, IDisposable
     }
 
     /// <summary>
-    /// 解析 accelerator 字符串为修饰键标志和虚拟键码。
-    /// 支持 "Ctrl+C"、"Alt+F4"、"Shift+Tab"、"Ctrl+Shift+P" 等格式（用 + 分隔）。
+    /// 解析 accelerator 字符串为修饰键标志和虚拟键码（复用 <see cref="AcceleratorParser"/>）。
     /// </summary>
     /// <param name="accelerator">快捷键描述字符串。</param>
     /// <returns>修饰键标志和虚拟键码的元组。</returns>
     /// <exception cref="ArgumentException">无法解析的修饰键或主键。</exception>
     private static (HOT_KEY_MODIFIERS Modifiers, uint Vk) ParseAccelerator(string accelerator)
     {
-        var parts = accelerator.Split('+');
-        if (parts.Length == 0)
-        {
-            throw new ArgumentException($"无效的快捷键描述: {accelerator}", nameof(accelerator));
-        }
-
-        // 默认附加 MOD_NOREPEAT 防止重复触发
-        var modifiers = ModNorepeat;
-
-        // 除最后一部分外均为修饰键
-        for (var i = 0; i < parts.Length - 1; i++)
-        {
-            modifiers |= ParseModifier(parts[i].Trim());
-        }
-
-        // 最后一部分为主键
-        var keyPart = parts[^1].Trim();
-        var vk = ParseVirtualKey(keyPart);
-
-        return (modifiers, vk);
-    }
-
-    /// <summary>
-    /// 解析修饰键字符串为对应的修饰键标志。
-    /// </summary>
-    /// <param name="modifier">修饰键字符串（如 "Ctrl"、"Alt"、"Shift"、"Win"）。</param>
-    /// <returns>修饰键标志。</returns>
-    /// <exception cref="ArgumentException">未知的修饰键。</exception>
-    private static HOT_KEY_MODIFIERS ParseModifier(string modifier)
-    {
-        return modifier.ToUpperInvariant() switch
-        {
-            "CTRL" or "CONTROL" => ModControl,
-            "ALT" or "OPTION" or "OPT" => ModAlt,
-            "SHIFT" => ModShift,
-            "WIN" or "SUPER" or "META" => ModWin,
-            _ => throw new ArgumentException($"未知的修饰键: {modifier}", nameof(modifier))
-        };
-    }
-
-    /// <summary>
-    /// 解析主键字符串为对应的虚拟键码。
-    /// 支持 A-Z（0x41-0x5A）、0-9（0x30-0x39）、F1-F24（0x70-0x87）及常用特殊键。
-    /// </summary>
-    /// <param name="key">主键字符串。</param>
-    /// <returns>虚拟键码。</returns>
-    /// <exception cref="ArgumentException">无法解析的主键。</exception>
-    private static uint ParseVirtualKey(string key)
-    {
-        // 单字符键：A-Z 或 0-9
-        if (key.Length == 1)
-        {
-            var c = char.ToUpperInvariant(key[0]);
-            if (c >= 'A' && c <= 'Z')
-            {
-                return (uint)c; // 0x41-0x5A
-            }
-
-            if (c >= '0' && c <= '9')
-            {
-                return (uint)c; // 0x30-0x39
-            }
-
-            throw new ArgumentException($"无法解析的按键: {key}", nameof(key));
-        }
-
-        // 功能键 F1-F24
-        if (key.StartsWith("F", StringComparison.OrdinalIgnoreCase))
-        {
-            var numStr = key[1..];
-            if (int.TryParse(numStr, out var n) && n >= 1 && n <= 24)
-            {
-                return VkF1 + (uint)(n - 1);
-            }
-
-            throw new ArgumentException($"无效的功能键: {key}", nameof(key));
-        }
-
-        // 常用特殊键
-        return key.ToUpperInvariant() switch
-        {
-            "SPACE" or "SPACEBAR" => 0x20,
-            "ENTER" or "RETURN" => 0x0D,
-            "TAB" => 0x09,
-            "ESC" or "ESCAPE" => 0x1B,
-            "BACKSPACE" => 0x08,
-            "DELETE" or "DEL" => 0x2E,
-            "INSERT" or "INS" => 0x2D,
-            "HOME" => 0x24,
-            "END" => 0x23,
-            "PAGEUP" or "PGUP" => 0x21,
-            "PAGEDOWN" or "PGDN" => 0x22,
-            "LEFT" => 0x25,
-            "UP" => 0x26,
-            "RIGHT" => 0x27,
-            "DOWN" => 0x28,
-            _ => throw new ArgumentException($"无法解析的按键: {key}", nameof(key))
-        };
+        var (modifiers, vk) = AcceleratorParser.Parse(accelerator);
+        // 默认附加 MOD_NOREPEAT 防止按住重复触发。
+        return ((HOT_KEY_MODIFIERS)((uint)modifiers | (uint)ModNorepeat), vk);
     }
 }

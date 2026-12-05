@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using System.Threading;
 using TUnit.Core;
 using Wails.Net.Application.Clipboard;
@@ -12,6 +13,29 @@ namespace Wails.Net.Application.Windows.Tests;
 [NotInParallel]
 public sealed class WindowsClipboardTests
 {
+    /// <summary>跨测试类共享的系统剪贴板锁，避免与其他剪贴板用例互相覆盖。</summary>
+    private static readonly object ClipboardLock = new();
+
+    /// <summary>每个用例结束后尽力清空剪贴板，避免把测试文本留给后续用例或其他进程。</summary>
+    [After(Test)]
+    public void CleanupClipboard()
+    {
+        RunOnSTAThread(() =>
+        {
+            lock (ClipboardLock)
+            {
+                try
+                {
+                    new WindowsClipboard().Clear();
+                }
+                catch (ExternalException)
+                {
+                    // 清理阶段其他进程仍持有剪贴板时不覆盖原始测试结果。
+                }
+            }
+        });
+    }
+
     /// <summary>
     /// 在 STA 线程上执行指定操作，并等待完成。
     /// </summary>
@@ -65,8 +89,11 @@ public sealed class WindowsClipboardTests
         // 重试只放宽"时序"，不放宽语义——内容读不到仍然是失败。
         var text = RunOnSTAThread(() =>
         {
-            clipboard.SetText("Hello World");
-            return ReadWithRetry(clipboard, "Hello World");
+            lock (ClipboardLock)
+            {
+                clipboard.SetText("Hello World");
+                return ReadWithRetry(clipboard, "Hello World");
+            }
         });
 
         // 断言：内容一致
@@ -98,9 +125,15 @@ public sealed class WindowsClipboardTests
         // 安排
         var clipboard = new WindowsClipboard();
 
-        // 操作：清空剪贴板后读取
-        RunOnSTAThread(() => clipboard.Clear());
-        var text = RunOnSTAThread(() => clipboard.GetText());
+        // 操作：清空剪贴板后读取（同一 STA 与共享锁内完成，避免两步之间被其他用例写入）
+        var text = RunOnSTAThread(() =>
+        {
+            lock (ClipboardLock)
+            {
+                clipboard.Clear();
+                return clipboard.GetText();
+            }
+        });
 
         // 断言：返回空字符串
         await Assert.That(text).IsEqualTo(string.Empty);
@@ -113,9 +146,15 @@ public sealed class WindowsClipboardTests
         var clipboard = new WindowsClipboard();
 
         // 操作：设置文本后清空再读取
-        RunOnSTAThread(() => clipboard.SetText("Some text"));
-        RunOnSTAThread(() => clipboard.Clear());
-        var text = RunOnSTAThread(() => clipboard.GetText());
+        var text = RunOnSTAThread(() =>
+        {
+            lock (ClipboardLock)
+            {
+                clipboard.SetText("Some text");
+                clipboard.Clear();
+                return clipboard.GetText();
+            }
+        });
 
         // 断言：剪贴板已清空
         await Assert.That(text).IsEqualTo(string.Empty);
@@ -131,15 +170,18 @@ public sealed class WindowsClipboardTests
         // 操作：设置 HTML 后读取（与文本用例同理：同线程完成 + 有限重试）
         var result = RunOnSTAThread(() =>
         {
-            clipboard.SetHTML(html, "fallback");
-            var read = clipboard.GetHTML();
-            for (var i = 0; i < 4 && !read.Contains(html); i++)
+            lock (ClipboardLock)
             {
-                Thread.Sleep(50);
-                read = clipboard.GetHTML();
-            }
+                clipboard.SetHTML(html, "fallback");
+                var read = clipboard.GetHTML();
+                for (var i = 0; i < 4 && !read.Contains(html); i++)
+                {
+                    Thread.Sleep(50);
+                    read = clipboard.GetHTML();
+                }
 
-            return read;
+                return read;
+            }
         });
 
         // 断言：返回内容包含设置的 HTML（剪贴板可能添加头部包装）
@@ -153,8 +195,14 @@ public sealed class WindowsClipboardTests
         var clipboard = new WindowsClipboard();
 
         // 操作：清空剪贴板后读取 HTML
-        RunOnSTAThread(() => clipboard.Clear());
-        var result = RunOnSTAThread(() => clipboard.GetHTML());
+        var result = RunOnSTAThread(() =>
+        {
+            lock (ClipboardLock)
+            {
+                clipboard.Clear();
+                return clipboard.GetHTML();
+            }
+        });
 
         // 断言：无 HTML 时返回空字符串
         await Assert.That(result).IsEqualTo(string.Empty);

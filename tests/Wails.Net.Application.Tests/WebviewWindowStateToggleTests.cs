@@ -4,6 +4,7 @@ using Wails.Net.Application.Menus;
 using Wails.Net.Application.Options;
 using Wails.Net.Application.Screens;
 using Wails.Net.Application.Windows;
+using Wails.Net.Events;
 
 namespace Wails.Net.Application.Tests;
 
@@ -211,6 +212,420 @@ public sealed class WebviewWindowStateToggleTests
         await Assert.That(() => impl.Flash(true)).ThrowsNothing();
         await Assert.That(() => impl.Flash(false)).ThrowsNothing();
     }
+
+    [Test]
+    public async Task SetScreen_CentresWindowOnWorkArea()
+    {
+        // 安排 - 窗口 400x300，工作区 (100,50,1200,800)
+        var (window, stub) = CreateWindow();
+        stub.SizeToReturn = (400, 300);
+        var screen = new Screen
+        {
+            WorkAreaX = 100,
+            WorkAreaY = 50,
+            WorkAreaWidth = 1200,
+            WorkAreaHeight = 800,
+        };
+
+        // 操作
+        window.SetScreen(screen);
+
+        // 断言 - 居中：x = 100 + (1200-400)/2 = 500；y = 50 + (800-300)/2 = 300
+        await Assert.That(stub.LastPosition).IsEqualTo((500, 300));
+    }
+
+    [Test]
+    public async Task SetScreen_Null_DoesNothing()
+    {
+        // 安排
+        var (window, stub) = CreateWindow();
+
+        // 操作
+        window.SetScreen(null);
+
+        // 断言
+        await Assert.That(stub.PositionSetCount).IsEqualTo(0);
+    }
+
+    [Test]
+    public async Task DisableSizeConstraints_SavesAndClearsConstraints()
+    {
+        // 安排
+        var (window, stub) = CreateWindow();
+        stub.MinSizeToReturn = (200, 150);
+        stub.MaxSizeToReturn = (800, 600);
+
+        // 操作
+        window.DisableSizeConstraints();
+
+        // 断言 - 保存原值后清零
+        await Assert.That(stub.LastMinSize).IsEqualTo((0, 0));
+        await Assert.That(stub.LastMaxSize).IsEqualTo((0, 0));
+    }
+
+    [Test]
+    public async Task EnableSizeConstraints_RestoresSavedConstraints()
+    {
+        // 安排
+        var (window, stub) = CreateWindow();
+        stub.MinSizeToReturn = (200, 150);
+        stub.MaxSizeToReturn = (800, 600);
+        window.DisableSizeConstraints();
+
+        // 操作
+        window.EnableSizeConstraints();
+
+        // 断言 - 恢复为禁用前的最小/最大尺寸
+        await Assert.That(stub.LastMinSize).IsEqualTo((200, 150));
+        await Assert.That(stub.LastMaxSize).IsEqualTo((800, 600));
+    }
+
+    [Test]
+    public async Task DisableSizeConstraints_CalledTwice_KeepsOriginalConstraints()
+    {
+        // 安排
+        var (window, stub) = CreateWindow();
+        stub.MinSizeToReturn = (200, 150);
+        stub.MaxSizeToReturn = (800, 600);
+        window.DisableSizeConstraints();
+
+        // 操作 - 禁用期间再次调用不应把 (0,0) 覆盖为保存值
+        window.DisableSizeConstraints();
+        window.EnableSizeConstraints();
+
+        // 断言
+        await Assert.That(stub.LastMinSize).IsEqualTo((200, 150));
+        await Assert.That(stub.LastMaxSize).IsEqualTo((800, 600));
+    }
+
+    [Test]
+    public async Task SetMinimiseButtonState_Disabled_DisablesMinimise()
+    {
+        // 安排
+        var (window, stub) = CreateWindow();
+
+        // 操作
+        window.SetMinimiseButtonState(WindowButtonState.Disabled);
+
+        // 断言
+        await Assert.That(stub.LastMinimisable).IsFalse();
+    }
+
+    [Test]
+    public async Task SetCloseButtonState_Hidden_DisablesClosable()
+    {
+        // 安排
+        var (window, stub) = CreateWindow();
+
+        // 操作
+        window.SetCloseButtonState(WindowButtonState.Hidden);
+
+        // 断言 - 接口默认实现将 Hidden 映射为不可关闭
+        await Assert.That(stub.LastClosable).IsFalse();
+    }
+
+    [Test]
+    public async Task GetNativeHandle_InterfaceDefault_ReturnsZero()
+    {
+        // 安排
+        IWebviewWindowImpl impl = new ReloadOnlyStub();
+
+        // 操作 + 断言
+        await Assert.That(impl.GetNativeHandle()).IsEqualTo((nint)0);
+    }
+
+    [Test]
+    public async Task OnWindowEvent_ReceivesPayloadAndCancelHandleStopsCallback()
+    {
+        // 安排
+        var (window, _) = CreateWindow();
+        WindowEvent? captured = null;
+        var cancel = window.OnWindowEvent((uint)WindowEventType.WindowFocus, e => captured = e);
+
+        // 操作
+        window.Emit((uint)WindowEventType.WindowFocus, "payload");
+
+        // 断言
+        await Assert.That(captured).IsNotNull();
+        await Assert.That(captured!.Window).IsSameReferenceAs(window);
+        await Assert.That(captured.Type).IsEqualTo((uint)WindowEventType.WindowFocus);
+        await Assert.That(captured.Data).IsEqualTo("payload");
+
+        // 操作 - 取消订阅后不再触发
+        cancel();
+        captured = null;
+        window.Emit((uint)WindowEventType.WindowFocus);
+
+        // 断言
+        await Assert.That(captured).IsNull();
+    }
+
+    [Test]
+    public async Task RegisterHook_Cancel_StopsListenersAndFrontendDispatch()
+    {
+        // 安排
+        var (window, _) = CreateWindow();
+        var listenerCalled = false;
+        window.RegisterHook((uint)WindowEventType.WindowFocus, e => e.Cancel());
+        window.OnWindowEvent((uint)WindowEventType.WindowFocus, _ => listenerCalled = true);
+
+        // 操作
+        window.Emit((uint)WindowEventType.WindowFocus);
+
+        // 断言 - 钩子取消后监听器不执行
+        await Assert.That(listenerCalled).IsFalse();
+    }
+
+    [Test]
+    public async Task RegisterHook_CancelHandle_StopsIntercepting()
+    {
+        // 安排
+        var (window, _) = CreateWindow();
+        var listenerCalled = false;
+        var cancelHook = window.RegisterHook((uint)WindowEventType.WindowFocus, e => e.Cancel());
+        window.OnWindowEvent((uint)WindowEventType.WindowFocus, _ => listenerCalled = true);
+        cancelHook();
+
+        // 操作
+        window.Emit((uint)WindowEventType.WindowFocus);
+
+        // 断言 - 钩子已移除，监听器恢复执行
+        await Assert.That(listenerCalled).IsTrue();
+    }
+
+    [Test]
+    public async Task Off_RemovesLegacyPayloadAndHookSubscriptions()
+    {
+        // 安排
+        var (window, _) = CreateWindow();
+        var eventType = (uint)WindowEventType.WindowFocus;
+        var legacyCalls = 0;
+        var payloadCalls = 0;
+        var hookCalls = 0;
+        window.On(eventType, () => legacyCalls++);
+        window.OnWindowEvent(eventType, _ => payloadCalls++);
+        window.RegisterHook(eventType, _ => hookCalls++);
+
+        // 操作
+        window.Off(eventType);
+        window.Emit(eventType);
+
+        // 断言
+        await Assert.That(legacyCalls).IsEqualTo(0);
+        await Assert.That(payloadCalls).IsEqualTo(0);
+        await Assert.That(hookCalls).IsEqualTo(0);
+    }
+
+    [Test]
+    public async Task Off_OnlyRemovesSpecifiedEventType()
+    {
+        // 安排
+        var (window, _) = CreateWindow();
+        var focusCalls = 0;
+        var resizeCalls = 0;
+        window.OnWindowEvent((uint)WindowEventType.WindowFocus, _ => focusCalls++);
+        window.OnWindowEvent((uint)WindowEventType.WindowResized, _ => resizeCalls++);
+
+        // 操作
+        window.Off((uint)WindowEventType.WindowFocus);
+        window.Emit((uint)WindowEventType.WindowFocus);
+        window.Emit((uint)WindowEventType.WindowResized);
+
+        // 断言
+        await Assert.That(focusCalls).IsEqualTo(0);
+        await Assert.That(resizeCalls).IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task Close_WithoutCancellation_CallsImplAndOnCloseOnce()
+    {
+        // 安排
+        var (window, stub) = CreateWindow();
+        var onCloseCount = 0;
+        window.OnClose += _ => onCloseCount++;
+
+        // 操作
+        window.Close();
+
+        // 断言
+        await Assert.That(stub.CloseCallCount).IsEqualTo(1);
+        await Assert.That(onCloseCount).IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task Close_WhenHookCancels_DoesNotCloseWindow()
+    {
+        // 安排
+        var (window, stub) = CreateWindow();
+        var closingCount = 0;
+        var onCloseCount = 0;
+        window.RegisterHook((uint)WindowEventType.WindowClosing, e =>
+        {
+            closingCount++;
+            e.Cancel();
+        });
+        window.OnClose += _ => onCloseCount++;
+
+        // 操作
+        window.Close();
+
+        // 断言
+        await Assert.That(closingCount).IsEqualTo(1);
+        await Assert.That(stub.CloseCallCount).IsEqualTo(0);
+        await Assert.That(onCloseCount).IsEqualTo(0);
+    }
+
+    [Test]
+    public async Task Close_WhenPayloadListenerCancels_DoesNotCloseWindow()
+    {
+        // 安排
+        var (window, stub) = CreateWindow();
+        window.OnWindowEvent((uint)WindowEventType.WindowClosing, e => e.Cancel());
+
+        // 操作
+        window.Close();
+
+        // 断言
+        await Assert.That(stub.CloseCallCount).IsEqualTo(0);
+    }
+
+    [Test]
+    public async Task RequestNativeClose_WhenCancelled_ReturnsTrueWithoutClosingImpl()
+    {
+        // 安排
+        var (window, stub) = CreateWindow();
+        window.On((uint)WindowEventType.WindowClosing, () => { });
+        window.OnWindowEvent((uint)WindowEventType.WindowClosing, e => e.Cancel());
+
+        // 操作
+        var cancelled = window.RequestNativeClose();
+
+        // 断言
+        await Assert.That(cancelled).IsTrue();
+        await Assert.That(stub.CloseCallCount).IsEqualTo(0);
+    }
+
+    [Test]
+    public async Task RequestNativeClose_WhenNotCancelled_ReturnsFalseWithoutCallingImpl()
+    {
+        // 安排 - 原生路径只做判定，默认销毁由平台消息处理完成，不能在此直接调用 Impl.Close。
+        var (window, stub) = CreateWindow();
+
+        // 操作
+        var cancelled = window.RequestNativeClose();
+
+        // 断言
+        await Assert.That(cancelled).IsFalse();
+        await Assert.That(stub.CloseCallCount).IsEqualTo(0);
+    }
+
+    [Test]
+    public async Task ForceClose_IgnoresCancelledClosingEvent()
+    {
+        // 安排
+        var (window, stub) = CreateWindow();
+        var closingCount = 0;
+        window.RegisterHook((uint)WindowEventType.WindowClosing, e =>
+        {
+            closingCount++;
+            e.Cancel();
+        });
+
+        // 操作
+        window.ForceClose();
+
+        // 断言 - 强制关闭不派发可取消事件，应用退出不能被业务钩子阻断。
+        await Assert.That(closingCount).IsEqualTo(0);
+        await Assert.That(stub.CloseCallCount).IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task Close_ReentrantFromClosingHook_ClosesOnlyOnce()
+    {
+        // 安排
+        var (window, stub) = CreateWindow();
+        var closingCount = 0;
+        window.RegisterHook((uint)WindowEventType.WindowClosing, _ =>
+        {
+            closingCount++;
+            window.Close();
+        });
+
+        // 操作
+        window.Close();
+
+        // 断言 - 重入请求被拦截，最外层未取消并完成一次关闭。
+        await Assert.That(closingCount).IsEqualTo(1);
+        await Assert.That(stub.CloseCallCount).IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task Close_WithNativeCloseCallback_DoesNotDispatchClosingTwice()
+    {
+        // 安排 - 某些平台 Impl.Close 会同步触发原生 close-request/windowShouldClose。
+        var (window, stub) = CreateWindow();
+        var closingCount = 0;
+        var nativeResult = true;
+        window.OnWindowEvent((uint)WindowEventType.WindowClosing, _ => closingCount++);
+        stub.CloseAction = () => nativeResult = window.RequestNativeClose();
+
+        // 操作
+        window.Close();
+
+        // 断言 - 平台重入看到已批准状态，不再重复派发关闭事件。
+        await Assert.That(closingCount).IsEqualTo(1);
+        await Assert.That(nativeResult).IsFalse();
+        await Assert.That(stub.CloseCallCount).IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task RegisterKeyBinding_MatchingKeys_InvokesCallback()
+    {
+        // 安排
+        var (window, _) = CreateWindow();
+        var count = 0;
+        window.RegisterKeyBinding("Ctrl+K", () => count++);
+
+        // 操作
+        var handled = window.HandleWindowKeyDown(WindowKeyModifiers.Control, 0x4B);
+
+        // 断言
+        await Assert.That(handled).IsTrue();
+        await Assert.That(count).IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task RegisterKeyBinding_NonMatchingModifiers_ReturnsFalse()
+    {
+        // 安排
+        var (window, _) = CreateWindow();
+        var count = 0;
+        window.RegisterKeyBinding("Ctrl+K", () => count++);
+
+        // 操作 - 仅按 K，无 Ctrl
+        var handled = window.HandleWindowKeyDown(WindowKeyModifiers.None, 0x4B);
+
+        // 断言
+        await Assert.That(handled).IsFalse();
+        await Assert.That(count).IsEqualTo(0);
+    }
+
+    [Test]
+    public async Task RegisterKeyBinding_CancelHandle_StopsInvoking()
+    {
+        // 安排
+        var (window, _) = CreateWindow();
+        var count = 0;
+        var cancel = window.RegisterKeyBinding("Ctrl+K", () => count++);
+        cancel();
+
+        // 操作
+        var handled = window.HandleWindowKeyDown(WindowKeyModifiers.Control, 0x4B);
+
+        // 断言
+        await Assert.That(handled).IsFalse();
+        await Assert.That(count).IsEqualTo(0);
+    }
 }
 
 /// <summary>
@@ -229,18 +644,36 @@ internal sealed class RecordingWebviewWindowStub : IWebviewWindowImpl
     public bool LastFramelessValue;
     public int ReloadCallCount;
     public int ForceReloadCallCount;
+    public int CloseCallCount;
     public int FlashCallCount;
     public bool LastFlashValue;
 
     // 返回值控制
     public bool FullscreenReturnValue;
     public bool MaximisedReturnValue;
+    public (int Width, int Height) SizeToReturn = (0, 0);
+    public (int Width, int Height) MinSizeToReturn = (0, 0);
+    public (int Width, int Height) MaxSizeToReturn = (0, 0);
+
+    // 位置/尺寸约束/按钮状态记录
+    public (int X, int Y) LastPosition;
+    public int PositionSetCount;
+    public (int Width, int Height) LastMinSize;
+    public (int Width, int Height) LastMaxSize;
+    public bool LastMinimisable = true;
+    public bool LastMaximisable = true;
+    public bool LastClosable = true;
+    public Action? CloseAction;
 
     public void SetTitle(string title) { }
     public void SetSize(int width, int height) { }
-    public void SetMinSize(int width, int height) { }
-    public void SetMaxSize(int width, int height) { }
-    public void SetPosition(int x, int y) { }
+    public void SetMinSize(int width, int height) => LastMinSize = (width, height);
+    public void SetMaxSize(int width, int height) => LastMaxSize = (width, height);
+    public void SetPosition(int x, int y)
+    {
+        LastPosition = (x, y);
+        PositionSetCount++;
+    }
     public void Show() { }
     public void Hide() { }
     public void Maximise() => MaximiseCallCount++;
@@ -250,7 +683,11 @@ internal sealed class RecordingWebviewWindowStub : IWebviewWindowImpl
     public void Fullscreen() => FullscreenCallCount++;
     public void UnFullscreen() => UnFullscreenCallCount++;
     public void Restore() { }
-    public void Close() { }
+    public void Close()
+    {
+        CloseCallCount++;
+        CloseAction?.Invoke();
+    }
     public void Focus() { }
     public void ShowMenuBar() { }
     public void HideMenuBar() { }
@@ -272,10 +709,10 @@ internal sealed class RecordingWebviewWindowStub : IWebviewWindowImpl
     public void CloseDevTools() { }
     public void SetZoom(float zoom) { }
     public void SetZoomLevel(float level) { }
-    public (int Width, int Height) GetSize() => (0, 0);
+    public (int Width, int Height) GetSize() => SizeToReturn;
     public (int Width, int Height) GetContentSize() => (0, 0);
-    public (int Width, int Height) GetMinSize() => (0, 0);
-    public (int Width, int Height) GetMaxSize() => (0, 0);
+    public (int Width, int Height) GetMinSize() => MinSizeToReturn;
+    public (int Width, int Height) GetMaxSize() => MaxSizeToReturn;
     public (int X, int Y) GetPosition() => (0, 0);
     public float GetZoom() => 1f;
     public float GetZoomLevel() => 0f;
@@ -300,9 +737,9 @@ internal sealed class RecordingWebviewWindowStub : IWebviewWindowImpl
     public void SetContentProtection(bool enabled) { }
     public void AttachAsModal(uint parentWindowId) { }
     public void SetResizable(bool resizable) { }
-    public void SetMaximisable(bool maximisable) { }
-    public void SetMinimisable(bool minimisable) { }
-    public void SetClosable(bool closable) { }
+    public void SetMaximisable(bool maximisable) => LastMaximisable = maximisable;
+    public void SetMinimisable(bool minimisable) => LastMinimisable = minimisable;
+    public void SetClosable(bool closable) => LastClosable = closable;
     public void SetHasShadow(bool hasShadow) { }
     public void SetTitleBarStyle(TitleBarStyle style) { }
     public void Centre() { }
@@ -321,6 +758,14 @@ internal sealed class ReloadOnlyStub : IWebviewWindowImpl
     public int ReloadCallCount;
 
     public uint Id => 0;
+
+    // 与 RecordingWebviewWindowStub 共用 Get*/Set* 记录字段（默认值即可）
+    public (int Width, int Height) SizeToReturn = (0, 0);
+    public (int Width, int Height) MinSizeToReturn = (0, 0);
+    public (int Width, int Height) MaxSizeToReturn = (0, 0);
+    public bool LastMinimisable = true;
+    public bool LastMaximisable = true;
+    public bool LastClosable = true;
     public void SetTitle(string title) { }
     public void SetSize(int width, int height) { }
     public void SetMinSize(int width, int height) { }
@@ -353,10 +798,10 @@ internal sealed class ReloadOnlyStub : IWebviewWindowImpl
     public void CloseDevTools() { }
     public void SetZoom(float zoom) { }
     public void SetZoomLevel(float level) { }
-    public (int Width, int Height) GetSize() => (0, 0);
+    public (int Width, int Height) GetSize() => SizeToReturn;
     public (int Width, int Height) GetContentSize() => (0, 0);
-    public (int Width, int Height) GetMinSize() => (0, 0);
-    public (int Width, int Height) GetMaxSize() => (0, 0);
+    public (int Width, int Height) GetMinSize() => MinSizeToReturn;
+    public (int Width, int Height) GetMaxSize() => MaxSizeToReturn;
     public (int X, int Y) GetPosition() => (0, 0);
     public float GetZoom() => 1f;
     public float GetZoomLevel() => 0f;
@@ -375,9 +820,9 @@ internal sealed class ReloadOnlyStub : IWebviewWindowImpl
     public void SetContentProtection(bool enabled) { }
     public void AttachAsModal(uint parentWindowId) { }
     public void SetResizable(bool resizable) { }
-    public void SetMaximisable(bool maximisable) { }
-    public void SetMinimisable(bool minimisable) { }
-    public void SetClosable(bool closable) { }
+    public void SetMaximisable(bool maximisable) => LastMaximisable = maximisable;
+    public void SetMinimisable(bool minimisable) => LastMinimisable = minimisable;
+    public void SetClosable(bool closable) => LastClosable = closable;
     public void SetHasShadow(bool hasShadow) { }
     public void SetTitleBarStyle(TitleBarStyle style) { }
     public void Centre() { }

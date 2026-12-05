@@ -270,6 +270,7 @@ public partial class Application
         IServiceProvider? services)
     {
         _options = options;
+        ConfigureNavigationPolicy();
         Bindings = bindings;
         Events = events;
         _themeMode = options.ThemeMode;
@@ -699,15 +700,36 @@ public partial class Application
     }
 
     /// <summary>
-    /// 分发窗口级事件，将事件类型转换为事件名并携带窗口 ID 通过事件处理器分发。
+    /// 分发窗口级事件：优先交给窗口实例（触发窗口级钩子/监听器，并传播到应用级事件处理器）；
+    /// 窗口不存在时退化为直接通过事件处理器分发。
     /// 对应 Wails v3 Go 版本 application.go 中的 dispatchWindowEvent 方法。
     /// </summary>
     /// <param name="windowId">发生事件的窗口 ID。</param>
     /// <param name="eventType">窗口事件类型。</param>
-    public void DispatchWindowEvent(uint windowId, uint eventType)
+    /// <param name="data">附加数据，可为 null。</param>
+    public void DispatchWindowEvent(uint windowId, uint eventType, object? data = null)
     {
+        var window = GetWindow(windowId);
+        if (window is not null)
+        {
+            // Window.Emit 内部会触发钩子/监听器，并在未被取消时传播到 Events。
+            window.Emit(eventType, data);
+            return;
+        }
+
         var eventName = KnownEvents.GetEventName(eventType);
-        Events.Emit(eventName, null, windowId);
+        Events.Emit(eventName, data, windowId);
+    }
+
+    /// <summary>
+    /// 请求原生窗口关闭前判定。
+    /// </summary>
+    /// <param name="windowId">窗口 ID。</param>
+    /// <returns>true 表示 <c>WindowClosing</c> 已取消，平台应保留窗口；窗口不存在或允许关闭时返回 false。</returns>
+    internal bool RequestNativeWindowClose(uint windowId)
+    {
+        var window = GetWindow(windowId);
+        return window is not null && window.RequestNativeClose();
     }
 
     /// <summary>

@@ -322,7 +322,9 @@ public class ApplicationOptions
     public Wails.Net.Application.Security.CspOptions? Csp { get; set; }
 
     /// <summary>
-    /// 获取或设置允许的外部 URL 白名单。
+    /// 获取或设置允许在 WebView 主框架/新窗口中导航的外部 URL 白名单。
+    /// null 或空白名单表示不额外限制；配置后内部应用资源、回环开发服务器和相对路由始终放行。
+    /// 此策略不限制 fetch/XHR、图片等子资源，也不替代 Opener 插件的独立 Scope 校验。
     /// </summary>
     public Wails.Net.Application.Security.UrlWhitelist? AllowedUrls { get; set; }
 

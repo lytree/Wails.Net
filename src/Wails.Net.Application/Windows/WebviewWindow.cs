@@ -1,3 +1,4 @@
+using Wails.Net.Application.Managers;
 using Wails.Net.Application.Menus;
 using Wails.Net.Application.Options;
 using Wails.Net.Application.Screens;
@@ -57,6 +58,51 @@ public class WebviewWindow
     private readonly object _eventLock = new();
 
     /// <summary>
+    /// 尺寸约束保存/恢复的锁对象。
+    /// </summary>
+    private readonly object _sizeConstraintLock = new();
+
+    /// <summary>
+    /// <see cref="DisableSizeConstraints"/> 期间保存的最小尺寸（null 表示未禁用）。
+    /// </summary>
+    private (int Width, int Height)? _savedMinSize;
+
+    /// <summary>
+    /// <see cref="DisableSizeConstraints"/> 期间保存的最大尺寸（null 表示未禁用）。
+    /// </summary>
+    private (int Width, int Height)? _savedMaxSize;
+
+    /// <summary>
+    /// 窗口事件载荷监听器（按事件类型分组）。
+    /// </summary>
+    private readonly Dictionary<uint, List<Action<WindowEvent>>> _windowEventListeners = new();
+
+    /// <summary>
+    /// 窗口事件钩子（先于监听器执行，可取消事件）。
+    /// </summary>
+    private readonly Dictionary<uint, List<Action<WindowEvent>>> _windowEventHooks = new();
+
+    /// <summary>
+    /// 关闭事件是否正在派发（防止回调中再次调用 Close 造成递归关闭）。
+    /// </summary>
+    private int _closeEventRunning;
+
+    /// <summary>
+    /// 代码 Close/ForceClose 正在调用平台实现；同步到达的原生关闭回调无需再次判定。
+    /// </summary>
+    private int _nativeCloseApproved;
+
+    /// <summary>
+    /// 窗口级快捷键绑定列表。
+    /// </summary>
+    private readonly List<WindowKeyBinding> _windowKeyBindings = new();
+
+    /// <summary>
+    /// 窗口级快捷键绑定的锁对象。
+    /// </summary>
+    private readonly object _keyBindingLock = new();
+
+    /// <summary>
     /// 使用指定 ID、名称和选项构造窗口实例。
     /// </summary>
     /// <param name="id">窗口唯一 ID。</param>
@@ -70,7 +116,12 @@ public class WebviewWindow
     }
 
     /// <summary>
-    /// 关闭窗口并触发 OnClose 事件。
+    /// 请求关闭窗口。
+    /// <para>
+    /// 先同步派发 <see cref="WindowEventType.WindowClosing"/>：任一钩子或监听器调用
+    /// <see cref="WindowEvent.Cancel"/> 时，本次关闭被中止，平台窗口保持打开。
+    /// 未取消时才调用平台实现并触发 <see cref="OnClose"/>。
+    /// </para>
     /// <para>
     /// 事件投递硬化 P0-1 / Layer 3：关闭时立即丢弃停放给本窗口的超大事件载荷
     /// （对应 Wails v3 Go 版本 <c>WebviewWindow.markAsDestroyed</c> 中的
@@ -79,7 +130,86 @@ public class WebviewWindow
     /// </summary>
     public void Close()
     {
-        ImplRequired.Close();
+        RequestClose();
+    }
+
+    /// <summary>
+    /// 强制关闭窗口，不派发可取消的 <see cref="WindowEventType.WindowClosing"/> 事件。
+    /// 仅供应用退出、管理器销毁等已经完成关闭决策的内部流程使用。
+    /// </summary>
+    internal void ForceClose()
+    {
+        CloseCore();
+    }
+
+    /// <summary>
+    /// 请求关闭并返回 <see cref="WindowEventType.WindowClosing"/> 是否被取消。
+    /// </summary>
+    /// <returns>true 表示事件被取消、窗口保持打开；false 表示已执行关闭。</returns>
+    internal bool RequestClose() => RequestCloseCore(closeAfterEvent: true);
+
+    /// <summary>
+    /// 仅供平台原生关闭入口使用：判断本次 <c>WindowClosing</c> 是否应被拦截。
+    /// 与 <see cref="RequestClose"/> 共用重入保护；取消时返回 true。
+    /// </summary>
+    internal bool RequestNativeClose()
+    {
+        if (Volatile.Read(ref _nativeCloseApproved) != 0)
+        {
+            return false;
+        }
+
+        return RequestCloseCore(closeAfterEvent: false);
+    }
+
+    /// <summary>
+    /// 执行关闭前事件判定，并可选地在未取消时关闭平台窗口。
+    /// </summary>
+    /// <param name="closeAfterEvent">true 表示代码 Close 请求；false 表示原生消息只需给出拦截结果。</param>
+    /// <returns>事件被取消或关闭事件正在重入时返回 true。</returns>
+    private bool RequestCloseCore(bool closeAfterEvent)
+    {
+        if (Interlocked.CompareExchange(ref _closeEventRunning, 1, 0) != 0)
+        {
+            // 关闭事件回调中的重入请求不执行第二条关闭链路；最终是否关闭由最外层请求决定。
+            return true;
+        }
+
+        try
+        {
+            if (EmitEvent((uint)WindowEventType.WindowClosing))
+            {
+                return true;
+            }
+
+            if (closeAfterEvent)
+            {
+                CloseCore();
+            }
+
+            return false;
+        }
+        finally
+        {
+            Interlocked.Exchange(ref _closeEventRunning, 0);
+        }
+    }
+
+    /// <summary>
+    /// 执行平台关闭及关闭后的清理回调。
+    /// </summary>
+    private void CloseCore()
+    {
+        Interlocked.Exchange(ref _nativeCloseApproved, 1);
+        try
+        {
+            ImplRequired.Close();
+        }
+        finally
+        {
+            Interlocked.Exchange(ref _nativeCloseApproved, 0);
+        }
+
         Application.Get()?.EventPayloads.DropWindow(ID);
         OnClose?.Invoke(ID);
     }
@@ -692,6 +822,96 @@ public class WebviewWindow
     public void Centre() => ImplRequired.Centre();
 
     /// <summary>
+    /// 将窗口移动到指定屏幕的工作区中心。
+    /// 对应 Wails v3 Go 版本 <c>WebviewWindow.SetScreen</c>（平台实现 centerOnScreen）。
+    /// </summary>
+    /// <param name="screen">目标屏幕；为 null 时忽略。</param>
+    public void SetScreen(Screen? screen)
+    {
+        if (screen is null)
+        {
+            return;
+        }
+
+        var (width, height) = ImplRequired.GetSize();
+        ImplRequired.SetPosition(
+            screen.WorkAreaX + (screen.WorkAreaWidth - width) / 2,
+            screen.WorkAreaY + (screen.WorkAreaHeight - height) / 2);
+    }
+
+    /// <summary>
+    /// 临时解除最小/最大尺寸约束（保存当前约束，供 <see cref="EnableSizeConstraints"/> 恢复）。
+    /// 对应 Wails v3 Go 版本 <c>WebviewWindow.DisableSizeConstraints</c>。
+    /// </summary>
+    public void DisableSizeConstraints()
+    {
+        lock (_sizeConstraintLock)
+        {
+            _savedMinSize ??= ImplRequired.GetMinSize();
+            _savedMaxSize ??= ImplRequired.GetMaxSize();
+            ImplRequired.SetMinSize(0, 0);
+            ImplRequired.SetMaxSize(0, 0);
+        }
+    }
+
+    /// <summary>
+    /// 恢复由 <see cref="DisableSizeConstraints"/> 临时解除的尺寸约束。
+    /// 对应 Wails v3 Go 版本 <c>WebviewWindow.EnableSizeConstraints</c>。
+    /// </summary>
+    public void EnableSizeConstraints()
+    {
+        lock (_sizeConstraintLock)
+        {
+            if (_savedMinSize is { } min)
+            {
+                ImplRequired.SetMinSize(min.Width, min.Height);
+            }
+
+            if (_savedMaxSize is { } max)
+            {
+                ImplRequired.SetMaxSize(max.Width, max.Height);
+            }
+
+            _savedMinSize = null;
+            _savedMaxSize = null;
+        }
+    }
+
+    /// <summary>
+    /// 设置最小化按钮状态。
+    /// 对应 Wails v3 Go 版本 <c>WebviewWindow.SetMinimiseButtonState</c>。
+    /// </summary>
+    /// <param name="state">按钮状态。</param>
+    public void SetMinimiseButtonState(WindowButtonState state) => ImplRequired.SetMinimiseButtonState(state);
+
+    /// <summary>
+    /// 设置最大化按钮状态。
+    /// 对应 Wails v3 Go 版本 <c>WebviewWindow.SetMaximiseButtonState</c>。
+    /// </summary>
+    /// <param name="state">按钮状态。</param>
+    public void SetMaximiseButtonState(WindowButtonState state) => ImplRequired.SetMaximiseButtonState(state);
+
+    /// <summary>
+    /// 设置关闭按钮状态。
+    /// 对应 Wails v3 Go 版本 <c>WebviewWindow.SetCloseButtonState</c>。
+    /// </summary>
+    /// <param name="state">按钮状态。</param>
+    public void SetCloseButtonState(WindowButtonState state) => ImplRequired.SetCloseButtonState(state);
+
+    /// <summary>
+    /// 触发系统吸附布局（Windows 11 Snap Layouts）。
+    /// 低版本操作系统或非 Windows 平台为无操作。
+    /// </summary>
+    public void SnapAssist() => ImplRequired.SnapAssist();
+
+    /// <summary>
+    /// 获取原生窗口句柄（HWND / NSWindow 等）。
+    /// 对应 Wails v3 Go 版本 <c>WebviewWindow.NativeWindow</c>；不支持的平台返回 0。
+    /// </summary>
+    /// <returns>原生窗口句柄；不可用时为 0。</returns>
+    public nint GetNativeHandle() => ImplRequired.GetNativeHandle();
+
+    /// <summary>
     /// 设置是否启用调试模式。
     /// </summary>
     /// <param name="enabled">是否启用调试。</param>
@@ -844,6 +1064,8 @@ public class WebviewWindow
         lock (_eventLock)
         {
             _eventListeners.Remove(eventType);
+            _windowEventListeners.Remove(eventType);
+            _windowEventHooks.Remove(eventType);
         }
     }
 
@@ -858,21 +1080,79 @@ public class WebviewWindow
     /// <param name="data">附加数据，可为 null。</param>
     public void Emit(uint eventType, object? data = null)
     {
+        EmitEvent(eventType, data);
+    }
+
+    /// <summary>
+    /// 发射窗口事件并返回是否被取消。
+    /// </summary>
+    /// <param name="eventType">事件类型数值。</param>
+    /// <param name="data">附加数据，可为 null。</param>
+    /// <returns>任一回调调用 <see cref="WindowEvent.Cancel"/> 时返回 true。</returns>
+    internal bool EmitEvent(uint eventType, object? data = null)
+    {
+        WindowEvent windowEvent;
+        Action<WindowEvent>[] hooks;
+        Action<WindowEvent>[] payloadListeners;
         Action[] callbacks;
         lock (_eventLock)
         {
-            if (!_eventListeners.TryGetValue(eventType, out var list))
-            {
-                callbacks = Array.Empty<Action>();
-            }
-            else
-            {
-                callbacks = list.ToArray();
-            }
+            windowEvent = new WindowEvent(this, eventType, data);
+            hooks = _windowEventHooks.TryGetValue(eventType, out var hookList)
+                ? hookList.ToArray()
+                : Array.Empty<Action<WindowEvent>>();
+            payloadListeners = _windowEventListeners.TryGetValue(eventType, out var listenerList)
+                ? listenerList.ToArray()
+                : Array.Empty<Action<WindowEvent>>();
+            callbacks = _eventListeners.TryGetValue(eventType, out var legacyList)
+                ? legacyList.ToArray()
+                : Array.Empty<Action>();
         }
+
+        // 对应 v3 HandleWindowEvent：钩子同步执行，任一钩子 Cancel 后终止后续流程。
+        foreach (var hook in hooks)
+        {
+            if (windowEvent.IsCancelled)
+            {
+                return true;
+            }
+
+            hook(windowEvent);
+        }
+
+        if (windowEvent.IsCancelled)
+        {
+            return true;
+        }
+
+        foreach (var listener in payloadListeners)
+        {
+            if (windowEvent.IsCancelled)
+            {
+                return true;
+            }
+
+            listener(windowEvent);
+        }
+
+        if (windowEvent.IsCancelled)
+        {
+            return true;
+        }
+
         foreach (var callback in callbacks)
         {
+            if (windowEvent.IsCancelled)
+            {
+                return true;
+            }
+
             callback();
+        }
+
+        if (windowEvent.IsCancelled)
+        {
+            return true;
         }
 
         if (eventType == (uint)WindowEventType.WindowRuntimeReady)
@@ -884,7 +1164,139 @@ public class WebviewWindow
         // 通过 Application.Get() 获取全局应用实例，避免持有额外引用。
         // 使用 KnownEvents.GetEventName 将事件类型数值转换为事件名称字符串。
         Application.Get()?.Events?.Emit(KnownEvents.GetEventName(eventType), data, ID);
+        return false;
     }
+
+    /// <summary>
+    /// 订阅指定窗口事件（携带 <see cref="WindowEvent"/> 载荷）。
+    /// 对应 Wails v3 Go 版本 <c>WebviewWindow.OnWindowEvent</c>。
+    /// </summary>
+    /// <param name="eventType">窗口事件类型数值。</param>
+    /// <param name="callback">事件回调。</param>
+    /// <returns>取消订阅的委托（对应 v3 返回的取消函数）。</returns>
+    public Action OnWindowEvent(uint eventType, Action<WindowEvent> callback)
+    {
+        ArgumentNullException.ThrowIfNull(callback);
+        lock (_eventLock)
+        {
+            if (!_windowEventListeners.TryGetValue(eventType, out var list))
+            {
+                list = new List<Action<WindowEvent>>();
+                _windowEventListeners[eventType] = list;
+            }
+
+            list.Add(callback);
+        }
+
+        return () =>
+        {
+            lock (_eventLock)
+            {
+                if (_windowEventListeners.TryGetValue(eventType, out var list))
+                {
+                    list.Remove(callback);
+                }
+            }
+        };
+    }
+
+    /// <summary>
+    /// 注册窗口事件钩子（先于监听器同步执行，可调用 <see cref="WindowEvent.Cancel"/> 取消事件）。
+    /// 对应 Wails v3 Go 版本 <c>WebviewWindow.RegisterHook</c>。
+    /// </summary>
+    /// <param name="eventType">窗口事件类型数值。</param>
+    /// <param name="callback">钩子回调。</param>
+    /// <returns>取消注册的委托（对应 v3 返回的取消函数）。</returns>
+    public Action RegisterHook(uint eventType, Action<WindowEvent> callback)
+    {
+        ArgumentNullException.ThrowIfNull(callback);
+        lock (_eventLock)
+        {
+            if (!_windowEventHooks.TryGetValue(eventType, out var list))
+            {
+                list = new List<Action<WindowEvent>>();
+                _windowEventHooks[eventType] = list;
+            }
+
+            list.Add(callback);
+        }
+
+        return () =>
+        {
+            lock (_eventLock)
+            {
+                if (_windowEventHooks.TryGetValue(eventType, out var list))
+                {
+                    list.Remove(callback);
+                }
+            }
+        };
+    }
+
+    /// <summary>
+    /// 注册窗口级快捷键（仅在窗口聚焦时生效，区别于全局 <see cref="Application.KeyBindingManager"/>）。
+    /// 对应 Wails v3 Go 版本 <c>WebviewWindow.RegisterKeyBinding</c>。
+    /// </summary>
+    /// <param name="accelerator">快捷键描述（如 "Ctrl+Shift+P"）。</param>
+    /// <param name="callback">触发回调。</param>
+    /// <returns>取消注册的委托（对应 v3 返回的取消函数）。</returns>
+    public Action RegisterKeyBinding(string accelerator, Action callback)
+    {
+        ArgumentNullException.ThrowIfNull(callback);
+        var (modifiers, virtualKey) = AcceleratorParser.Parse(accelerator);
+        var binding = new WindowKeyBinding(modifiers, virtualKey, callback);
+
+        lock (_keyBindingLock)
+        {
+            _windowKeyBindings.Add(binding);
+        }
+
+        return () =>
+        {
+            lock (_keyBindingLock)
+            {
+                _windowKeyBindings.Remove(binding);
+            }
+        };
+    }
+
+    /// <summary>
+    /// 处理窗口按键按下（由平台实现在窗口聚焦时调用）。
+    /// </summary>
+    /// <param name="modifiers">当前修饰键。</param>
+    /// <param name="virtualKey">虚拟键码。</param>
+    /// <returns>是否命中窗口级快捷键。</returns>
+    internal bool HandleWindowKeyDown(WindowKeyModifiers modifiers, uint virtualKey)
+    {
+        Action[] matched;
+        lock (_keyBindingLock)
+        {
+            matched = _windowKeyBindings
+                .Where(binding => binding.Modifiers == modifiers && binding.VirtualKey == virtualKey)
+                .Select(binding => binding.Callback)
+                .ToArray();
+        }
+
+        if (matched.Length == 0)
+        {
+            return false;
+        }
+
+        foreach (var callback in matched)
+        {
+            callback();
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// 窗口级快捷键绑定记录。
+    /// </summary>
+    /// <param name="Modifiers">修饰键。</param>
+    /// <param name="VirtualKey">虚拟键码。</param>
+    /// <param name="Callback">触发回调。</param>
+    private sealed record WindowKeyBinding(WindowKeyModifiers Modifiers, uint VirtualKey, Action Callback);
 
     /// <summary>
     /// 向本窗口派发一个自定义事件（OPT-EVENT-002，2026-08-15 新增）。

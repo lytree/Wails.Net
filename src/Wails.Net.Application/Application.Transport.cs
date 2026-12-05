@@ -199,10 +199,21 @@ public partial class Application
     }
 
     /// <summary>
+    /// 已登记的窗口级 CSP。即使登记时 AssetServer 尚未挂载，也会在后续 Setter 中重放。
+    /// </summary>
+    private readonly Dictionary<string, string> _pendingWindowCsp = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// 保护 <see cref="_pendingWindowCsp"/> 与默认 CSP 重放。
+    /// </summary>
+    private readonly object _cspSync = new();
+
+    /// <summary>
     /// 获取或设置资源服务器实例。
     /// <para>
     /// Setter 触发时会自动将待挂载的服务路由（在 AssetServer 注入前通过
-    /// <see cref="RegisterService(object, Services.ServiceOptions)"/> 注册的服务）应用到新设置的 AssetServer。
+    /// <see cref="RegisterService(object, Services.ServiceOptions)"/> 注册的服务）应用到新设置的 AssetServer，
+    /// 并重放应用级默认 CSP 与所有已登记的窗口级 CSP。
     /// </para>
     /// </summary>
     public Wails.Net.AssetServer.AssetServer? AssetServer
@@ -212,7 +223,28 @@ public partial class Application
         {
             _assetServer = value;
             _serviceRoutes.FlushTo(value);
+            ReplayCspConfiguration(value);
         }
+    }
+
+    /// <summary>
+    /// 已登记的开发服务器地址，始终视为内部来源。
+    /// </summary>
+    private string? _navigationDevServerUrl;
+
+    /// <summary>
+    /// 获取当前应用的主框架导航策略；每次读取均使用最新的 <see cref="ApplicationOptions.AllowedUrls"/>。
+    /// </summary>
+    internal Security.NavigationUrlPolicy NavigationPolicy =>
+        new(Options.AllowedUrls, _navigationDevServerUrl);
+
+    /// <summary>
+    /// 更新导航策略的开发服务器来源（Hosting 装配完成后调用）。
+    /// </summary>
+    /// <param name="devServerUrl">开发服务器地址；为空时仅识别内部资源来源。</param>
+    internal void ConfigureNavigationPolicy(string? devServerUrl = null)
+    {
+        _navigationDevServerUrl = devServerUrl;
     }
 
     /// <summary>
@@ -228,19 +260,64 @@ public partial class Application
 
     /// <summary>
     /// 为指定窗口注册 CSP 到 <see cref="AssetServer"/>（P0-4 新增，对应 Tauri v2 per-window CSP）。
-    /// 仅当 <paramref name="csp"/> 非空且 <c>Enabled=true</c> 时注册。
+    /// null 表示不设置窗口覆盖；<c>Enabled=false</c> 表示显式禁用该窗口 CSP，不回退到全局。
     /// 调用方应在创建窗口前调用此方法，确保资源请求拦截时 CSP 已就绪。
     /// </summary>
-    /// <param name="windowName">窗口名称；为 null 或空时不注册（回退到全局 CSP）。</param>
-    /// <param name="csp">窗口级 CSP 配置；为 null 时不注册。</param>
+    /// <param name="windowName">窗口名称；为 null 或空时不注册。</param>
+    /// <param name="csp">窗口级 CSP 配置；为 null 时保留既有状态。</param>
     internal void RegisterWindowCsp(string? windowName, Wails.Net.Application.Security.CspOptions? csp)
     {
-        if (string.IsNullOrEmpty(windowName) || csp is null || !csp.Enabled || _assetServer is null)
+        if (string.IsNullOrEmpty(windowName) || csp is null)
         {
             return;
         }
 
-        _assetServer.SetCspHeaderForWindow(windowName, csp.BuildHeader());
+        // Enabled=false 用空字符串表示显式禁用；null 才表示移除覆盖并回退到全局。
+        var header = csp.Enabled ? csp.BuildHeader() : string.Empty;
+        lock (_cspSync)
+        {
+            _pendingWindowCsp[windowName] = header;
+        }
+
+        _assetServer?.SetCspHeaderForWindow(windowName, header);
+    }
+
+    /// <summary>
+    /// 将 <see cref="ApplicationOptions.Csp"/> 应用为应用级默认 CSP。
+    /// </summary>
+    internal void ApplyApplicationCsp()
+    {
+        // 未配置 ApplicationOptions.Csp 时保留调用方通过 AssetServer API 设置的全局 CSP。
+        if (Options.Csp is null)
+        {
+            return;
+        }
+
+        var header = Options.Csp.Enabled && !string.IsNullOrWhiteSpace(Options.Csp.BuildHeader())
+            ? Options.Csp.BuildHeader()
+            : null;
+        _assetServer?.SetCspHeader(header);
+    }
+
+    /// <summary>
+    /// AssetServer 挂载后重放默认及窗口级 CSP，消除“先建窗口、后挂资源服务器”的时序缺口。
+    /// </summary>
+    /// <param name="assetServer">新挂载的资源服务器；为 null 时只保留待重放登记。</param>
+    private void ReplayCspConfiguration(Wails.Net.AssetServer.AssetServer? assetServer)
+    {
+        if (assetServer is null)
+        {
+            return;
+        }
+
+        ApplyApplicationCsp();
+        lock (_cspSync)
+        {
+            foreach (var pair in _pendingWindowCsp)
+            {
+                assetServer.SetCspHeaderForWindow(pair.Key, pair.Value);
+            }
+        }
     }
 
     /// <summary>

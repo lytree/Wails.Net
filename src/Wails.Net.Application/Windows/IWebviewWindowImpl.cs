@@ -414,6 +414,52 @@ public interface IWebviewWindowImpl
     void Centre();
 
     /// <summary>
+    /// 设置最小化按钮状态。
+    /// 默认实现以 <see cref="SetMinimisable"/> 映射（仅 Enabled 可用）。
+    /// </summary>
+    /// <param name="state">按钮状态。</param>
+    void SetMinimiseButtonState(WindowButtonState state)
+    {
+        SetMinimisable(state == WindowButtonState.Enabled);
+    }
+
+    /// <summary>
+    /// 设置最大化按钮状态。
+    /// 默认实现以 <see cref="SetMaximisable"/> 映射（仅 Enabled 可用）。
+    /// </summary>
+    /// <param name="state">按钮状态。</param>
+    void SetMaximiseButtonState(WindowButtonState state)
+    {
+        SetMaximisable(state == WindowButtonState.Enabled);
+    }
+
+    /// <summary>
+    /// 设置关闭按钮状态。
+    /// 默认实现以 <see cref="SetClosable"/> 映射（仅 Enabled 可关闭）。
+    /// </summary>
+    /// <param name="state">按钮状态。</param>
+    void SetCloseButtonState(WindowButtonState state)
+    {
+        SetClosable(state == WindowButtonState.Enabled);
+    }
+
+    /// <summary>
+    /// 触发系统吸附布局（Windows 11 Snap Layouts）。
+    /// 不支持的平台/系统版本应静默降级为空操作。
+    /// </summary>
+    void SnapAssist()
+    {
+        // 默认空实现：非 Windows 平台无对应能力。
+    }
+
+    /// <summary>
+    /// 获取原生窗口句柄（HWND / NSWindow 等）。
+    /// 不支持的平台返回 0。
+    /// </summary>
+    /// <returns>原生窗口句柄；不可用时为 0。</returns>
+    nint GetNativeHandle() => 0;
+
+    /// <summary>
     /// 设置是否启用调试模式。
     /// </summary>
     /// <param name="enabled">是否启用调试。</param>

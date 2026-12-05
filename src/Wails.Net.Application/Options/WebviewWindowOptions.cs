@@ -49,6 +49,24 @@ public class WebviewWindowOptions
     public int MaxHeight { get; set; } = 0;
 
     /// <summary>
+    /// 最小化按钮状态（Windows 生效；其他平台按可最小化映射）。
+    /// 对应 Wails v3 Go 版本 <c>WebviewWindowOptions.MinimiseButtonState</c>。
+    /// </summary>
+    public WindowButtonState MinimiseButtonState { get; set; } = WindowButtonState.Enabled;
+
+    /// <summary>
+    /// 最大化按钮状态（Windows 生效；其他平台按可最大化映射）。
+    /// 对应 Wails v3 Go 版本 <c>WebviewWindowOptions.MaximiseButtonState</c>。
+    /// </summary>
+    public WindowButtonState MaximiseButtonState { get; set; } = WindowButtonState.Enabled;
+
+    /// <summary>
+    /// 关闭按钮状态（Windows 生效；其他平台按可关闭映射）。
+    /// 对应 Wails v3 Go 版本 <c>WebviewWindowOptions.CloseButtonState</c>。
+    /// </summary>
+    public WindowButtonState CloseButtonState { get; set; } = WindowButtonState.Enabled;
+
+    /// <summary>
     /// 窗口 X 坐标，-1 表示居中默认。
     /// </summary>
     public int X { get; set; } = -1;

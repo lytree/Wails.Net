@@ -116,6 +116,11 @@ public class AssetServer
     private readonly ConcurrentDictionary<string, string> _windowCspHeaders = new();
 
     /// <summary>
+    /// 显式禁用 CSP 的窗口集合；这些窗口不回退到应用级默认 CSP。
+    /// </summary>
+    private readonly ConcurrentDictionary<string, byte> _windowCspDisabled = new();
+
+    /// <summary>
     /// 服务路由表（P1-6 新增）：路由前缀到 <see cref="IHttpServiceHandler"/> 的映射。
     /// <para>
     /// 对应 Wails v3 Go 版本 <c>services.go</c> 中通过 <c>ServiceOptions.Route</c> 挂载
@@ -227,18 +232,27 @@ public class AssetServer
     /// 窗口名称。为 null 或空时等价于 <see cref="SetCspHeader"/>（设置全局 CSP）。
     /// 必须与 <see cref="WebviewWindowOptions.Name"/> 一致。
     /// </param>
-    /// <param name="cspHeader">CSP 头部值；传入 null 或空字符串将移除该窗口的 CSP 配置，回退到全局。</param>
+    /// <param name="cspHeader">
+    /// CSP 头部值；null 表示移除窗口覆盖并回退到全局，空字符串表示显式禁用该窗口 CSP。
+    /// </param>
     public void SetCspHeaderForWindow(string? windowName, string? cspHeader)
     {
         if (string.IsNullOrEmpty(windowName))
         {
-            _cspHeader = cspHeader;
+            _cspHeader = string.IsNullOrEmpty(cspHeader) ? null : cspHeader;
             return;
         }
 
-        if (string.IsNullOrEmpty(cspHeader))
+        _windowCspHeaders.TryRemove(windowName!, out _);
+        _windowCspDisabled.TryRemove(windowName!, out _);
+
+        if (cspHeader is null)
         {
-            _windowCspHeaders.TryRemove(windowName!, out _);
+            // 移除覆盖，回退到全局。
+        }
+        else if (cspHeader.Length == 0)
+        {
+            _windowCspDisabled[windowName!] = 0;
         }
         else
         {
@@ -255,11 +269,18 @@ public class AssetServer
     /// <returns>有效 CSP 头部字符串；若未配置则返回 null。</returns>
     protected string? ResolveCspHeader(string? windowName)
     {
-        if (!string.IsNullOrEmpty(windowName) &&
-            _windowCspHeaders.TryGetValue(windowName, out var windowCsp) &&
-            !string.IsNullOrEmpty(windowCsp))
+        if (!string.IsNullOrEmpty(windowName))
         {
-            return windowCsp;
+            if (_windowCspDisabled.ContainsKey(windowName))
+            {
+                return null;
+            }
+
+            if (_windowCspHeaders.TryGetValue(windowName, out var windowCsp) &&
+                !string.IsNullOrEmpty(windowCsp))
+            {
+                return windowCsp;
+            }
         }
 
         return _cspHeader;

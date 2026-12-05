@@ -30,6 +30,18 @@ public sealed class CspOptionsTests
     }
 
     [Test]
+    public async Task BuildHeader_RawHeader_TakesPrecedenceAndIsTrimmed()
+    {
+        var csp = new CspOptions
+        {
+            RawHeader = "  default-src 'self'; frame-ancestors 'none'  ",
+            DefaultSrc = "'none'",
+        };
+
+        await Assert.That(csp.BuildHeader()).IsEqualTo("default-src 'self'; frame-ancestors 'none'");
+    }
+
+    [Test]
     public async Task BuildHeader_CustomValues_Reflected()
     {
         var csp = new CspOptions

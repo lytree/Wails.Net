@@ -68,31 +68,28 @@ internal static class Win32Theme
             return;
         }
 
-        try
-        {
-            s_shouldAppsUseDarkMode = GetProcAddressByOrdinal(hUxtheme, OrdinalShouldAppsUseDarkMode);
-            s_allowDarkModeForWindow = GetProcAddressByOrdinal(hUxtheme, OrdinalAllowDarkModeForWindow);
-            s_setPreferredAppMode = GetProcAddressByOrdinal(hUxtheme, OrdinalSetPreferredAppMode);
-            s_flushMenuThemes = GetProcAddressByOrdinal(hUxtheme, OrdinalFlushMenuThemes);
-            s_refreshImmersiveColorPolicyState = GetProcAddressByOrdinal(hUxtheme, OrdinalRefreshImmersiveColorPolicyState);
+        // 刻意不调用 FreeLibrary：缓存的函数指针在初始化之后仍会被调用
+        // （ShouldAppsUseDarkMode / AllowDarkModeForWindow / FlushMenuThemes 等），
+        // 释放模块会让这些指针指向已卸载的内存。对齐 v3 theme.go init() 的
+        // 「Keep the module loaded for the process lifetime」语义。
+        s_shouldAppsUseDarkMode = GetProcAddressByOrdinal(hUxtheme, OrdinalShouldAppsUseDarkMode);
+        s_allowDarkModeForWindow = GetProcAddressByOrdinal(hUxtheme, OrdinalAllowDarkModeForWindow);
+        s_setPreferredAppMode = GetProcAddressByOrdinal(hUxtheme, OrdinalSetPreferredAppMode);
+        s_flushMenuThemes = GetProcAddressByOrdinal(hUxtheme, OrdinalFlushMenuThemes);
+        s_refreshImmersiveColorPolicyState = GetProcAddressByOrdinal(hUxtheme, OrdinalRefreshImmersiveColorPolicyState);
 
-            // 应用级暗色 opt-in：让原生控件（菜单、滚动条等）跟随暗色。
-            // 对应 v3 theme.go init()：SetPreferredAppMode(PreferredAppModeAllowDark) + RefreshImmersiveColorPolicyState。
-            if (s_setPreferredAppMode != 0)
+        // 应用级暗色 opt-in：让原生控件（菜单、滚动条等）跟随暗色。
+        // 对应 v3 theme.go init()：SetPreferredAppMode(PreferredAppModeAllowDark) + RefreshImmersiveColorPolicyState。
+        if (s_setPreferredAppMode != 0)
+        {
+            InvokeInt1(s_setPreferredAppMode, PreferredAppModeAllowDark);
+            if (s_refreshImmersiveColorPolicyState != 0)
             {
-                InvokeInt1(s_setPreferredAppMode, PreferredAppModeAllowDark);
-                if (s_refreshImmersiveColorPolicyState != 0)
-                {
-                    InvokeVoid(s_refreshImmersiveColorPolicyState);
-                }
+                InvokeVoid(s_refreshImmersiveColorPolicyState);
             }
+        }
 
-            s_initialized = true;
-        }
-        finally
-        {
-            FreeLibrary(hUxtheme);
-        }
+        s_initialized = true;
     }
 
     /// <summary>系统是否处于暗色模式（注册表 AppsUseLightTheme == 0，对应 v3 IsCurrentlyDarkMode）。</summary>
@@ -203,9 +200,6 @@ internal static class Win32Theme
 
     [DllImport("kernel32", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern nint LoadLibraryW(string lpFileName);
-
-    [DllImport("kernel32", SetLastError = true)]
-    private static extern int FreeLibrary(nint hModule);
 
     [DllImport("kernel32", SetLastError = true)]
     private static extern nint GetProcAddress(nint hModule, nint lpProcName);

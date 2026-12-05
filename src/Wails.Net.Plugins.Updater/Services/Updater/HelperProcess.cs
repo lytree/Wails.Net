@@ -86,54 +86,30 @@ public static class HelperProcess
         // 对应 Go helper.go 中在 backup 之前调用的 `clearHelperEnv()`（beta.21 #6080）。
         ClearHelperEnv();
 
-        // 备份目标文件
-        var backup = target + ".bak";
-        try
-        {
-            if (File.Exists(backup))
-            {
-                File.Delete(backup);
-            }
-        }
-        catch (IOException) { /* 忽略备份清理错误 */ }
+        // 同目录暂存、校验、备份、移动替换与回滚由可测试的安装事务完成。
+        var installResult = SingleFileUpdateInstaller.Install(
+            archive,
+            target,
+            retryCount: MaxRetries,
+            retryDelayMilliseconds: RetryDelayMs,
+            preserveBackupOnSuccess: true);
 
-        try
+        if (installResult == SingleFileUpdateInstallResult.InvalidPayload)
         {
-            File.Copy(target, backup, overwrite: true);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            // 原文件未被改动：重启原目标，而不是恢复可能不完整的备份。
-            // 对应 Go helper.go 备份失败分支的 `l.launch(target)` 后返回 12（beta.21 #6080）。
             TryLaunch(target);
             Environment.Exit(12);
         }
 
-        // 重试替换目标文件（OS 可能短暂持有文件锁）
-        var swapped = false;
-        for (var i = 0; i < MaxRetries; i++)
+        if (installResult == SingleFileUpdateInstallResult.BackupFailed)
         {
-            try
-            {
-                File.Copy(archive, target, overwrite: true);
-                swapped = true;
-                break;
-            }
-            catch (IOException)
-            {
-                Thread.Sleep(RetryDelayMs);
-            }
-            catch (UnauthorizedAccessException)
-            {
-                Thread.Sleep(RetryDelayMs);
-            }
+            // 备份失败时目标尚未替换，直接重启原目标。
+            TryLaunch(target);
+            Environment.Exit(12);
         }
 
-        if (!swapped)
+        if (installResult != SingleFileUpdateInstallResult.Success)
         {
-            // 替换失败，尝试从备份恢复
-            RestoreFromBackup(backup, target);
-            Environment.Exit(13);
+            Environment.Exit(installResult == SingleFileUpdateInstallResult.FailedWithoutRestore ? 14 : 13);
         }
 
         // Linux 上恢复可执行权限
@@ -152,20 +128,13 @@ public static class HelperProcess
         }
         catch (Exception)
         {
-            // 启动失败，尝试从备份恢复
-            RestoreFromBackup(backup, target);
+            // 新文件无法启动时恢复原可执行文件；保留备份供恢复失败时人工处理。
+            SingleFileUpdateInstaller.RestoreAfterFailedLaunch(target);
             Environment.Exit(15);
         }
 
-        // 清理备份文件
-        try
-        {
-            if (File.Exists(backup))
-            {
-                File.Delete(backup);
-            }
-        }
-        catch (IOException) { /* 非致命 */ }
+        // 进程已成功启动，清理本次更新备份。
+        SingleFileUpdateInstaller.CleanupBackup(target);
 
         // 清理暂存目录
         CleanupStagingDirectory(archive);
@@ -272,23 +241,6 @@ public static class HelperProcess
         {
             // 启动失败非致命：helper 仍以既有退出码结束。
         }
-    }
-
-    /// <summary>
-    /// 从备份恢复目标文件。
-    /// </summary>
-    /// <param name="backup">备份文件路径。</param>
-    /// <param name="target">目标文件路径。</param>
-    private static void RestoreFromBackup(string backup, string target)
-    {
-        try
-        {
-            if (File.Exists(backup))
-            {
-                File.Copy(backup, target, overwrite: true);
-            }
-        }
-        catch (IOException) { /* 恢复失败，忽略 */ }
     }
 
     /// <summary>

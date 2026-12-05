@@ -267,7 +267,8 @@ public class WindowManager : IWindowManager, IPlatformWindowAccessor
 
             try
             {
-                window.Close();
+                // DestroyWindow 是管理器的强制销毁入口；记录已先移除，不再让关闭钩子否决清理。
+                window.ForceClose();
             }
             catch (Exception ex)
             {
