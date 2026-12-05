@@ -313,10 +313,10 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-nuget-
 
-      - name: 下载构建产物
-        uses: actions/download-artifact@v8
-        with:
-          name: build-output
+      # 这些测试项目不全部在 Wails.Net.slnx 中，且共享 build-output 产物在并行下载时
+      # 偶发 digest-mismatch。此处按项目自行构建，避免依赖制品下载的稳定性。
+      - name: 构建 ${{ matrix.project }}
+        run: dotnet build tests/${{ matrix.project }}/${{ matrix.project }}.csproj -c Release -p:SkipFrontendBuild=true
 
       # TUnit 项目使用 Microsoft.Testing.Platform；统一用 dotnet run 而非 dotnet test。
       # 不向 dotnet run 传 --nologo（会被转发给测试运行器并报未知选项）。
@@ -450,6 +450,14 @@ jobs:
           key: ${{ runner.os }}-nuget-${{ hashFiles('Directory.Packages.props') }}
           restore-keys: |
             ${{ runner.os }}-nuget-
+
+      # 仓库无 global.json 时 dotnet 会选择镜像上最新的 SDK（11.x），其 macos 工作负载
+      # 不提供 net10.0-macos 目标包。固定到 10.0.1xx 后再安装工作负载。
+      - name: 固定 .NET SDK 10
+        run: echo '{"sdk":{"version":"10.0.100","rollForward":"latestFeature"}}' > global.json
+
+      - name: 安装 macOS 工作负载
+        run: dotnet workload install macos
 
       - name: 构建完整 macOS 平台实现
         run: dotnet build src/Wails.Net.Application.MacOS/Wails.Net.Application.MacOS.csproj -c Release -f net10.0-macos -p:SkipFrontendBuild=true
