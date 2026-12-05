@@ -127,18 +127,20 @@ public sealed class MenuTests
     }
 
     [Test]
-    public async Task Update_WithImpl_InvokesImplUpdateOnce()
+    public async Task Update_WithImpl_DelegatesToUpdateMenuItem()
     {
         // 安排
         var menu = new Menu();
         var impl = new RecordingMenuImpl();
         menu.Impl = impl;
+        var item = menu.AddMenuItem("Open");
 
         // 操作
         menu.Update();
 
         // 断言
-        await Assert.That(impl.UpdateCount).IsEqualTo(1);
+        await Assert.That(impl.Updated.Count).IsEqualTo(1);
+        await Assert.That(impl.Updated[0]).IsSameReferenceAs(item);
     }
 
     [Test]
@@ -181,8 +183,8 @@ public sealed class MenuTests
     /// </summary>
     private sealed class RecordingMenuImpl : IMenuImpl
     {
-        /// <summary>Update 调用次数。</summary>
-        public int UpdateCount { get; private set; }
+        /// <summary>通过 UpdateMenuItem 更新的菜单项。</summary>
+        public List<MenuItem> Updated { get; } = new();
 
         /// <summary>通过 AddMenuItem 添加的菜单项。</summary>
         public List<MenuItem> Added { get; } = new();
@@ -203,10 +205,7 @@ public sealed class MenuTests
         public void RemoveMenuItem(MenuItem item) => Removed.Add(item);
 
         /// <inheritdoc />
-        public void UpdateMenuItem(MenuItem item) { }
-
-        /// <inheritdoc />
-        public void Update() => UpdateCount++;
+        public void UpdateMenuItem(MenuItem item) => Updated.Add(item);
 
         /// <inheritdoc />
         public void AddSubmenu(Menu submenu, int position) { }
