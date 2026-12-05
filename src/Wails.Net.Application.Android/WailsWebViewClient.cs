@@ -99,23 +99,6 @@ public sealed class WailsWebViewClient : WebViewClient
     }
 
     /// <summary>
-    /// 主框架导航前应用 AllowedUrls（兼容仅提供 URL 字符串的 Android 版本回调）。
-    /// </summary>
-    /// <param name="view">发起导航的 WebView。</param>
-    /// <param name="url">目标 URL。</param>
-    /// <returns>取消导航返回 true；否则返回 false。</returns>
-    public override bool ShouldOverrideUrlLoading(WebView? view, string? url)
-    {
-        var policy = WailsApplication.Get()?.NavigationPolicy;
-        if (policy is { HasWhitelist: true } && !policy.IsAllowed(url))
-        {
-            return true;
-        }
-
-        return base.ShouldOverrideUrlLoading(view, url);
-    }
-
-    /// <summary>
     /// 拦截 WebView 资源请求。
     /// 仅当配置了 AssetServer 且请求指向 <c>wails.localhost</c> 时拦截，其他请求放行。
     /// </summary>
