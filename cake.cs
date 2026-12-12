@@ -1,5 +1,6 @@
 #!/usr/bin/env dotnet
 #:sdk Cake.Sdk@6.2.0
+#:package System.Security.Cryptography.Pkcs
 #:property TreatWarningsAsErrors=false
 #:property IsPackable=false
 
@@ -476,10 +477,10 @@ Task("Dist-MacOS")
             EnsureDirectoryExists(outputDir);
             CleanDirectory(outputDir);
 
-            // 先发布到暂存目录，再整体移入 .app/Contents/MacOS：
-            // 自包含产物（运行时 + 托管 DLL + frontend 静态资源）必须与可执行文件同级，
-            // 因为 DesktopApplicationBuilder 以 AppContext.BaseDirectory 解析 Assets.RootPath。
+            // macOS SDK 负责创建原生 .app，发布目录只存放额外的发布产物。
             var stagingDir = System.IO.Path.Combine(outputDir, "publish");
+            var manifest = System.IO.Path.GetFullPath(System.IO.Path.Combine(outputDir, "Info.plist"));
+            System.IO.File.WriteAllText(manifest, BuildInfoPlist(appName, version, ReadMacOSBundleMetadata(DemoProject, appName)));
 
             var publishSettings = new DotNetPublishSettings
             {
@@ -497,13 +498,15 @@ Task("Dist-MacOS")
                 Framework = "net10.0-macos",
                 MSBuildSettings = CreateMSBuildSettings(),
             };
-            publishSettings.MSBuildSettings.Properties["PublishSingleFile"] = new[] { "true" };
-            publishSettings.MSBuildSettings.Properties["PublishTrimmed"] = new[] { "false" };
+            // macOS 必须运行链接器，copy 保留所有程序集。分发格式由 Cake 负责。
+            publishSettings.MSBuildSettings.Properties["TrimMode"] = new[] { "copy" };
+            publishSettings.MSBuildSettings.Properties["CreatePackage"] = new[] { "false" };
+            publishSettings.MSBuildSettings.Properties["AppManifest"] = new[] { manifest };
             if (skipFrontend) publishSettings.MSBuildSettings.Properties["SkipFrontendBuild"] = new[] { "true" };
 
             DotNetPublish(DemoProject, publishSettings);
 
-            var bundleDir = CreateMacOSAppBundle(outputDir, appName, version, stagingDir);
+            var bundleDir = CreateMacOSAppBundle(outputDir, appName, rid);
             Information($"已创建 .app: {bundleDir}");
 
             SignMacOSBundle(ctx, bundleDir);
@@ -880,45 +883,25 @@ void CreateTarGz(string sourceDir, string tarGzPath)
 }
 
 /// <summary>
-/// 由已发布的自包含产物构造 macOS .app bundle：
-/// <c>Contents/MacOS</c>（可执行文件 + 运行时 + 静态资源）、<c>Contents/Resources</c>、<c>Info.plist</c>、<c>PkgInfo</c>。
+/// 复制 SDK 生成的完整 .app，保留框架、原生启动器、符号链接及文件权限。
 /// </summary>
 /// <param name="outputDir">该 RID 的产物目录。</param>
 /// <param name="appName">应用名（同时是可执行文件名，取自 Demo 工程文件名）。</param>
-/// <param name="version">版本号（写入 CFBundleShortVersionString）。</param>
-/// <param name="stagingDir">dotnet publish 的暂存目录，内容会被整体移入 Contents/MacOS。</param>
+/// <param name="rid">当前目标架构。</param>
 /// <returns>生成的 .app 目录绝对/相对路径。</returns>
-string CreateMacOSAppBundle(string outputDir, string appName, string version, string stagingDir)
+string CreateMacOSAppBundle(string outputDir, string appName, string rid)
 {
     var appDir = System.IO.Path.Combine(outputDir, $"{appName}.app");
-    if (System.IO.Directory.Exists(appDir)) System.IO.Directory.Delete(appDir, recursive: true);
-
-    var contentsDir = System.IO.Path.Combine(appDir, "Contents");
-    var macOsDir = System.IO.Path.Combine(contentsDir, "MacOS");
-    var resourcesDir = System.IO.Path.Combine(contentsDir, "Resources");
-    System.IO.Directory.CreateDirectory(macOsDir);
-    System.IO.Directory.CreateDirectory(resourcesDir);
-
-    CopyAllFiles(stagingDir, macOsDir);
-    if (System.IO.Directory.Exists(stagingDir)) System.IO.Directory.Delete(stagingDir, recursive: true);
-
-    var exePath = System.IO.Path.Combine(macOsDir, appName);
-    if (!System.IO.File.Exists(exePath))
+    var source = System.IO.Path.Combine(System.IO.Path.GetDirectoryName(DemoProject)!, "bin",
+        configuration, "net10.0-macos", rid, $"{appName}.app");
+    if (!System.IO.File.Exists(System.IO.Path.Combine(source, "Contents", "MacOS", appName)))
     {
-        Warning($"未在 {macOsDir} 找到可执行文件 {appName}，生成的 .app 可能无法启动");
+        throw new CakeException($"macOS SDK 未生成可启动的应用包：{source}");
     }
-    else
+    if (StartProcess("ditto", new ProcessSettings { Arguments = $"\"{source}\" \"{appDir}\"" }) != 0)
     {
-        StartProcess("chmod", new ProcessSettings { Arguments = $"+x \"{exePath}\"" });
+        throw new CakeException($"复制 macOS 应用包失败：{source}");
     }
-
-    var meta = ReadMacOSBundleMetadata(DemoProject, appName);
-    System.IO.File.WriteAllText(
-        System.IO.Path.Combine(contentsDir, "Info.plist"),
-        BuildInfoPlist(appName, version, meta));
-    // PkgInfo（APPL????）是老式 bundle 类型标记，Finder 与部分分发工具仍会读取。
-    System.IO.File.WriteAllText(System.IO.Path.Combine(contentsDir, "PkgInfo"), "APPL????");
-
     return appDir;
 }
 

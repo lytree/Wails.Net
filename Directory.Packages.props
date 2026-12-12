@@ -86,8 +86,8 @@
     <PackageVersion Include="TUnit.Assertions" Version="1.83.8" />
     <PackageVersion Include="TUnit.Engine" Version="1.83.8" />
   </ItemGroup>
-  <!--
-    构建工具：Cake.Sdk 通过 cake.cs 顶部的 #:sdk 声明版本（Cake.Sdk@6.2.0），
-    不走中央包管理，故此处无需登记 Cake 相关包。
-  -->
+  <!-- Cake.Sdk 6.2.0 的传递依赖为 10.0.8，构建脚本显式使用修复版本。 -->
+  <ItemGroup>
+    <PackageVersion Include="System.Security.Cryptography.Pkcs" Version="10.0.15" />
+  </ItemGroup>
 </Project>

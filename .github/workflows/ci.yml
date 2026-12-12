@@ -464,6 +464,11 @@ jobs:
       - name: 构建完整 macOS 平台实现
         run: dotnet build src/Wails.Net.Application.MacOS/Wails.Net.Application.MacOS.csproj -c Release -f net10.0-macos -p:SkipFrontendBuild=true
 
+      - name: 验证 macOS Demo 原生应用包
+        run: |
+          dotnet publish examples/Wails.Net.Demo/Wails.Net.Demo.csproj -c Release -f net10.0-macos -r osx-arm64 --self-contained true -p:TrimMode=copy -p:CreatePackage=false -p:SkipFrontendBuild=true
+          test -x examples/Wails.Net.Demo/bin/Release/net10.0-macos/osx-arm64/Wails.Net.Demo.app/Contents/MacOS/Wails.Net.Demo
+
   # Android 平台测试（需 android 工作负载，允许失败）
   test-android:
     name: 测试 (Android 平台)
@@ -1020,6 +1025,9 @@ jobs:
       # Dist 流程的 PackTask 会对整个解决方案打包（含 net10.0-android TFM 工程），
       # 需 android 工作负载才能评估/打包 Android 工程，否则 NETSDK1147；
       # macos 工作负载提供 net10.0-macos 目标包与 AppKit 绑定。
+      - name: 固定 .NET SDK 10
+        run: echo '{"sdk":{"version":"10.0.100","rollForward":"latestFeature"}}' > global.json
+
       - name: 安装 Android 与 macOS 工作负载
         run: dotnet workload install android macos
 
