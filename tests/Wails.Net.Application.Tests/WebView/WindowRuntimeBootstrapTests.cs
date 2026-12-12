@@ -15,6 +15,70 @@ namespace Wails.Net.Application.Tests.WebView;
 [NotInParallel]
 public sealed class WindowRuntimeBootstrapTests
 {
+    [Test]
+    public async Task Status_FailureThenSuccessfulRegistration_ClearsReasonAndResets()
+    {
+        var bootstrap = new WindowRuntimeBootstrap(1, _ => { }, () => "runtime");
+        bootstrap.RegistrationFailed(new InvalidOperationException("unavailable"));
+        await Assert.That(bootstrap.Status.FailureReason).IsEqualTo("运行时脚本注册失败：unavailable");
+        await bootstrap.RegisterScriptAsync(_ => Task.CompletedTask, () => true);
+        await Assert.That(bootstrap.Status).IsEqualTo(new WindowRuntimeStatus(true, false, false, null));
+        bootstrap.MarkNavigationCompleted();
+        await Assert.That(bootstrap.Status).IsEqualTo(new WindowRuntimeStatus(true, true, true, null));
+        bootstrap.ResetInjection();
+        await Assert.That(bootstrap.Status).IsEqualTo(default(WindowRuntimeStatus));
+    }
+
+    [Test]
+    public async Task RegisterScriptAsync_TransientFailure_WaitsForRetryBeforeReady()
+    {
+        var attempts = 0;
+        var ready = 0;
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var bootstrap = new WindowRuntimeBootstrap(1, _ => ready++, () => "runtime");
+        bootstrap.MarkNavigationCompleted();
+        var registration = bootstrap.RegisterScriptAsync(
+            _ => ++attempts == 1 ? Task.FromException(new InvalidOperationException()) : gate.Task,
+            () => true);
+        await Assert.That(ready).IsEqualTo(0);
+        gate.SetResult();
+        await registration;
+        await Assert.That(attempts).IsEqualTo(2);
+        await Assert.That(ready).IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task RegisterScriptAsync_PersistentFailure_ReleasesScript()
+    {
+        var attempts = 0;
+        var bootstrap = new WindowRuntimeBootstrap(1, _ => { }, () => "runtime");
+        await Assert.That(() => bootstrap.RegisterScriptAsync(_ =>
+        {
+            attempts++;
+            throw new InvalidOperationException();
+        }, () => true)).ThrowsExactly<InvalidOperationException>();
+        await Assert.That(attempts).IsEqualTo(2);
+        await Assert.That(bootstrap.TryGetScript(out _)).IsTrue();
+    }
+
+    [Test]
+    public async Task RegisterScriptAsync_ControllerReplaced_IgnoresOldCompletion()
+    {
+        var ready = 0;
+        var current = true;
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var bootstrap = new WindowRuntimeBootstrap(1, _ => ready++, () => "runtime");
+        var registration = bootstrap.RegisterScriptAsync(_ => gate.Task, () => current);
+        current = false;
+        bootstrap.ResetInjection();
+        bootstrap.MarkNavigationCompleted();
+        gate.SetResult();
+        await Assert.That(() => registration).ThrowsExactly<OperationCanceledException>();
+        await Assert.That(ready).IsEqualTo(0);
+        await bootstrap.RegisterScriptAsync(_ => Task.CompletedTask, () => true);
+        await Assert.That(ready).IsEqualTo(1);
+    }
+
     /// <summary>
     /// 仅注入完成、导航未完成时不派发（Linux 改造前在此时机就派发，属缺陷）。
     /// </summary>

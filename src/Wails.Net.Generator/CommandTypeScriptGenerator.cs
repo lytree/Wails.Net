@@ -13,7 +13,7 @@ namespace Wails.Net.Generator;
 /// <list type="bullet">
 /// <item>每个命令生成一个强类型调用函数（基于 <c>@wailsnet/runtime</c> 的 <c>wails.call</c>）；</item>
 /// <item>参数类型取自 manifest 的 <c>parameters</c>（TS 类型声明，由命令签名元数据 P2-1 映射）；</item>
-/// <item>返回值统一 <c>Promise&lt;unknown&gt;</c>（命令返回值类型暂不在 manifest 中，后续可扩展）。</item>
+/// <item>使用清单中的返回类型，旧清单或未声明的类型保留 <c>Promise&lt;unknown&gt;</c>。</item>
 /// </list>
 /// 以命令 manifest 为唯一来源，消除前端 runtime API 与后端命令注册的漂移。
 /// </para>
@@ -46,21 +46,55 @@ public class CommandTypeScriptGenerator
             return sb.ToString();
         }
 
+        var functions = new Dictionary<string, string>(StringComparer.Ordinal);
+        var used = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "plugins", "wails", "arguments", "eval", "await", "break", "case", "catch", "class",
+            "const", "continue", "debugger", "default", "delete", "do", "else", "enum", "export",
+            "extends", "false", "finally", "for", "function", "if", "implements", "import", "in",
+            "instanceof", "interface", "let", "new", "null", "package", "private", "protected", "public",
+            "return", "static", "super", "switch", "this", "throw", "true", "try", "typeof", "var",
+            "void", "while", "with", "yield"
+        };
         foreach (var command in manifest.Commands.OrderBy(c => c.Name, StringComparer.Ordinal))
         {
-            var fnName = ToFunctionName(command.Name);
+            var prefix = ToFunctionName(command.Name);
+            var fnName = prefix;
+            for (var suffix = 2; !used.Add(fnName); suffix++)
+            {
+                fnName = prefix + suffix;
+            }
+            functions.Add(command.Name, fnName);
             var parameters = command.Parameters.ToArray(); // "arg0: string"
             var argsDecl = string.Join(", ", parameters);
             var argsCall = parameters.Length == 0
                 ? "[]"
                 : $"[{string.Join(", ", command.Parameters.Select(p => p[..p.IndexOf(':')].Trim()))}]";
 
-            sb.AppendLine($"export function {fnName}({argsDecl}): Promise<unknown> {{");
-            sb.AppendLine($"  return wails.call('{command.Name}', {argsCall});");
+            var result = command.ReturnType ?? "unknown";
+            sb.AppendLine($"export function {fnName}({argsDecl}): Promise<{result}> {{");
+            sb.AppendLine($"  return wails.call('{JsonEncodedText.Encode(command.Name)}', {argsCall});");
             sb.AppendLine("}");
             sb.AppendLine();
         }
 
+        var groups = manifest.Commands.Where(c => !string.IsNullOrEmpty(c.PluginName))
+            .GroupBy(c => c.PluginName!, StringComparer.Ordinal)
+            .OrderBy(g => g.Key, StringComparer.Ordinal).ToArray();
+        if (groups.Length > 0)
+        {
+            sb.AppendLine("export const plugins = {");
+            foreach (var group in groups)
+            {
+                sb.AppendLine($"  ['{JsonEncodedText.Encode(group.Key)}']: {{");
+                foreach (var entry in group.OrderBy(c => c.Name, StringComparer.Ordinal))
+                {
+                    sb.AppendLine($"    ['{JsonEncodedText.Encode(entry.Name)}']: {functions[entry.Name]},");
+                }
+                sb.AppendLine("  },");
+            }
+            sb.AppendLine("} as const;");
+        }
         return sb.ToString();
     }
 
@@ -77,13 +111,19 @@ public class CommandTypeScriptGenerator
     {
         ArgumentNullException.ThrowIfNull(commandName);
 
-        var segments = commandName.Split('.', StringSplitOptions.RemoveEmptyEntries);
+        var segments = new string(commandName.Select(c => char.IsAsciiLetterOrDigit(c) || c == '_' ? c : '.').ToArray())
+            .Split('.', StringSplitOptions.RemoveEmptyEntries);
         if (segments.Length == 0)
         {
             return "command";
         }
 
-        var sb = new StringBuilder(segments[0]);
+        var sb = new StringBuilder();
+        if (char.IsAsciiDigit(segments[0][0]))
+        {
+            sb.Append('_');
+        }
+        sb.Append(segments[0]);
         for (var i = 1; i < segments.Length; i++)
         {
             var segment = segments[i];

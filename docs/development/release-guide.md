@@ -82,9 +82,9 @@ git push origin main --tags
 - `publish-npm`：推送前端双包到 npmjs.org——`@wailsnet/runtime` + 全部 `@wailsnet/plugin-*`（M4 闭环）
 - `publish-github-release`：创建 GitHub Release 并上传四平台构建产物
 
-发布前 CI 执行版本一致性校验（`scripts/verify-versions.mjs`）：`Directory.Build.props` 的 `WailsNetVersion` 必须等于所有 `packages/*/package.json` 的 `version`，不一致即失败——保证 NuGet 与 npm 同版本发布。
+发布前，`release-check` 等待构建和全部测试作业成功，再通过 `scripts/verify-versions.mjs` 校验标签名等于 `v<WailsNetVersion>`，并校验所有 `packages/*/package.json` 的版本。任一检查失败都会阻止 NuGet 打包、npm 发布和后续平台产物发布。
 
-> **tag 触发时版本直取标签名**：CI 的 `gitversion` 作业在 `github.ref_type == tag` 时不再调用 GitVersion，而是直接取 `github.ref_name` 去掉 `v` 前缀（如 `v1.0.1-alpha.10` → `1.0.1-alpha.10`），并派生 `assemblySemVer`。原因是 GitVersion 6.8.2 在当前配置下不会把 tag 识别为 version source，会算出 `1.0.0-271` 之类的分支版本，导致 NuGet / GitHub Release 与 npm 版本错位。因此发布前需保证 **tag 名 = `WailsNetVersion` = 各 `package.json` 的 `version`**；脚本校验后两者，tag 名由发布者保证。非 tag 构建仍由 GitVersion 按分支计算版本。
+> 标签构建使用去掉 `v` 前缀的标签名作为版本，例如 `v1.0.1-alpha.10` 对应 `1.0.1-alpha.10`。非标签构建仍由 GitVersion 按分支计算版本。
 
 本地校验命令：
 
@@ -117,17 +117,32 @@ build → test → pack → dist → publish
 | Job | 名称 | Runner | 说明 |
 |-----|------|--------|------|
 | build | 构建 | windows-latest | 还原 + 构建全部项目（包括 Linux 平台项目） |
-| test | test-application | windows-latest | 运行 Application + CLI 测试 |
+| test | test-frontend | ubuntu-latest | 前端工作区构建和测试 |
+| test | test-application | windows-latest | Application、CLI、AssetServer 和 Testing |
+| test | test-managed | windows-latest | 托管组件、源生成器和插件矩阵 |
 | test | test-windows | windows-latest | 运行 Windows 平台测试 |
-| test | test-linux | ubuntu-latest | 运行 Linux 平台测试（允许失败） |
-| pack | 打包 NuGet | windows-latest | 打包 NuGet 包（nupkg + snupkg） |
+| test | test-linux | ubuntu-latest | 运行 Linux 平台测试 |
+| test | test-macos / test-macos-native | windows-latest / macos-latest | 降级分支测试及原生构建 |
+| test | test-android / test-android-e2e | windows-latest / ubuntu-latest | Android 测试及模拟器端到端验证 |
+| gate | release-check | ubuntu-latest | 仅版本标签触发，等待全部测试后检查版本 |
+| pack | 打包 NuGet | windows-latest | 打包后使用独立目录和全新 NuGet 缓存还原 SDK 消费者，构建并运行 Windows 托管 IPC 示例 |
 | dist | dist-windows | windows-latest | Windows 自包含构建（win-x64/x86/arm64） |
 | dist | dist-linux | ubuntu-latest | Linux 自包含构建（linux-x64/arm64，含 .deb/.rpm 原生包打包） |
 | dist | dist-macos | macos-latest | macOS 自包含构建（osx-arm64/x64 → `.app` + `.zip` + `.dmg`） |
-| dist | dist-android | windows-latest | Android APK 构建（android-arm64/x64/arm，允许失败） |
+| dist | dist-android | windows-latest | Android APK 构建（android-arm64/x64/arm） |
 | publish | publish-nuget | windows-latest | 通过 Trusted Publishing(OIDC) 推送全部 nupkg（含 CLI/SDK/Templates）到 nuget.org（仅 tag 触发，无需 API Key） |
 | publish | publish-npm | ubuntu-latest | 通过 Trusted Publishing(OIDC) 推送前端双包 `@wailsnet/runtime` + 全部 `@wailsnet/plugin-*`（40 个）到 npmjs.com 的 **wailsnet** 组织（仅 tag 触发，需前置版本一致性校验，无需 token） |
 | publish | publish-github-release | ubuntu-latest | 创建 GitHub Release 并上传 nupkg + 四平台 dist 产物（仅 tag 触发） |
+
+NuGet 和 npm 发布都等待 `pack` 成功。消费者的 `Wails.Net.*` 依赖来自本次打包目录。标签作业在摘要中记录托管 IPC 回显的耗时和每次调用分配字节数。可通过仓库变量 `IPC_BUDGET_US` 和 `IPC_ALLOC_BUDGET_BYTES` 配置上限。独立的 NativeAOT 工作流记录 CLI 启动中位数，预算变量为 `AOT_STARTUP_BUDGET_MS`。未配置预算时只记录数据。
+
+主构建执行 `dotnet fsi scripts/platform-matrix.fsx`，汇总原生拖放、原生消息通道、运行时状态和就绪通知的源码声明。设备实际能力需在对应平台验证。
+
+### 单文件应用更新
+
+在入口最前面调用 `HelperProcess.HandleHelperMode()`，尤其是启用了单实例的应用。随后使用 `UpdaterPlugin` 或注册参与生命周期的 `UpdaterService`。Windows 的普通单文件 .exe 需将 `service.Config.PackageKind` 设为 `UpdatePackageKind.SingleExecutable`，默认 `Auto` 将 .exe 视为安装程序。Unix 单文件名称应与当前程序同名。单文件包只放一个可执行文件。
+
+新进程达到 `PlatformStarted` 后确认更新，辅助进程才删除本次备份。启动失败或确认前退出会尝试恢复旧版本。若 30 秒后新进程仍在运行但未确认，辅助进程保留备份并退出，不终止新进程。此确认不检查首屏渲染或业务健康状态。
 
 ### 触发条件
 
@@ -152,7 +167,7 @@ build → test → pack → dist → publish
 - 通过 `actions/setup-dotnet@v4` 安装 .NET 10 SDK
 - 安装 GTK4 + WebKitGTK 6.0 原生库
 - 安装 `dpkg-dev` 与 `rpm` 包（提供 `dpkg-deb` 和 `rpmbuild` 命令，用于 .deb/.rpm 原生包打包）
-- 用于 Linux 平台测试（允许失败）与 Linux 自包含构建（dist-linux，必须成功）
+- 用于 Linux 平台测试与 Linux 自包含构建，两者都必须成功
 
 #### macOS Runner（macos-latest）
 
@@ -199,7 +214,7 @@ tag 触发时，`publish-github-release` job 会创建 GitHub Release 并上传�
 - **Windows 自包含**：`.zip`（win-x64 / win-x86 / win-arm64）
 - **Linux 自包含**：`.tar.gz` / `.deb` / `.rpm`（linux-x64 / linux-arm64）
 - **macOS 自包含**：`.zip` / `.dmg`（osx-arm64 / osx-x64，内含 `Wails.Net.Demo.app` bundle）
-- **Android**：`.apk`（android-arm64 / android-x64 / android-arm，构建允许失败时可能缺失）
+- **Android**：`.apk`（android-arm64 / android-x64 / android-arm）
 
 Release 标题为 `Wails.Net <版本号>`，Release Notes 由 GitHub 自动生成（基于 commit 历史）。使用内置 `GITHUB_TOKEN`，无需额外配置 Secret。
 

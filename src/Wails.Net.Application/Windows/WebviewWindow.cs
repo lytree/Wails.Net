@@ -2,6 +2,7 @@ using Wails.Net.Application.Managers;
 using Wails.Net.Application.Menus;
 using Wails.Net.Application.Options;
 using Wails.Net.Application.Screens;
+using Wails.Net.Application.Webview;
 using Wails.Net.Events;
 
 namespace Wails.Net.Application.Windows;
@@ -46,6 +47,9 @@ public class WebviewWindow
     /// 窗口运行时就绪事件。
     /// </summary>
     public event Action? RuntimeReady;
+
+    /// <summary>获取当前控制器的初始化状态，对应 Wails v3 WindowRuntimeReady。平台未提供时返回 null。</summary>
+    public WindowRuntimeStatus? RuntimeStatus => Impl?.RuntimeStatus;
 
     /// <summary>
     /// 窗口事件监听器字典，按事件类型分组存储回调列表。

@@ -4,6 +4,7 @@ using Android.Webkit;
 using Wails.Net.Application.Menus;
 using Wails.Net.Application.Options;
 using Wails.Net.Application.Platform;
+using Wails.Net.Application.Webview;
 using Wails.Net.Application.Windows;
 using Menu = Wails.Net.Application.Menus.Menu;
 using WailsApplication = Wails.Net.Application.Application;
@@ -46,6 +47,9 @@ public sealed class AndroidWebviewWindow : IWebviewWindowImpl
     /// 自定义 WebViewClient，用于资源拦截。
     /// </summary>
     private WailsWebViewClient? _webViewClient;
+
+    /// <inheritdoc />
+    public WindowRuntimeStatus? RuntimeStatus => _webViewClient?.RuntimeStatus;
 
     /// <summary>
     /// IPC 桥的 WebMessageListener 句柄，用于接收前端 postMessage 消息。

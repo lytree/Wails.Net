@@ -13,6 +13,40 @@ namespace Wails.Net.AssetServer.Tests;
 [NotInParallel]
 public sealed class AssetServerTests
 {
+    [Test]
+    public async Task ServeAsync_PluginAssets_ServesSnapshotWithoutSpaFallback()
+    {
+        var server = new StubAssetServer(_ => "fallback"u8.ToArray());
+        var script = "app"u8.ToArray();
+        server.Routes.MapPlugin("demo", "1.0", new Dictionary<string, byte[]> { ["index.js"] = script }, ["demo.run"]);
+        script[0] = 0;
+        var result = await server.ServeAsync("/__wails_plugins/demo/index.js");
+        await Assert.That(Encoding.UTF8.GetString(result)).IsEqualTo("app");
+        var manifest = await server.ServeAsync("__wails_plugins/demo/manifest.json");
+        await Assert.That(Encoding.UTF8.GetString(manifest)).Contains("demo.run");
+        await Assert.That((await server.ServeAsync("/__wails_plugins/demo/missing")).Length).IsEqualTo(0);
+    }
+
+    [Test]
+    public async Task ServeAsync_PublishedFile_RequiresExactAlias()
+    {
+        var server = new StubAssetServer(_ => "fallback"u8.ToArray());
+        var path = Path.GetTempFileName();
+        try
+        {
+            await File.WriteAllTextAsync(path, "mapped");
+            server.Routes.MapFile("files/a.txt", path);
+            var result = await server.ServeAsync("__wails_assets/files/a.txt");
+            await Assert.That(Encoding.UTF8.GetString(result)).IsEqualTo("mapped");
+            await Assert.That((await server.ServeAsync("__wails_assets/files/b.txt")).Length).IsEqualTo(0);
+            await Assert.That(() => server.Routes.MapFile("../a.txt", path)).ThrowsExactly<ArgumentException>();
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
     /// <summary>
     /// 测试用的 AssetServer 子类，允许直接注入字节数组作为资源内容。
     /// 当注入的读取器返回 null 时，回退到基类的 ReadAssetCore（检查自定义 AssetReader）。

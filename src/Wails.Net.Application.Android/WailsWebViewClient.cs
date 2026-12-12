@@ -51,6 +51,8 @@ public sealed class WailsWebViewClient : WebViewClient
     /// </summary>
     private readonly WindowRuntimeBootstrap? _runtimeBootstrap;
 
+    internal WindowRuntimeStatus? RuntimeStatus => _runtimeBootstrap?.Status;
+
     /// <summary>
     /// R2-4：当前窗口的 <see cref="WebviewRequestPipeline"/>，懒加载并缓存。
     /// </summary>

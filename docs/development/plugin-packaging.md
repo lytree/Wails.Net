@@ -12,9 +12,9 @@
 
 ## 1. 背景与目标
 
-### 1.1 现状问题
+### 1.1 初始问题
 
-当前插件体系只有**后端命令注册**（`IPlugin` / `PluginManager`，45+ BuiltIn 插件），前端封装全部聚合在 `@wailsnet/runtime` 单包内（`src/api/*.ts`）：
+早期插件只注册后端命令，前端封装集中在 `@wailsnet/runtime`。下表记录拆分前的问题。
 
 | 现状 | 问题 |
 |------|------|
@@ -42,6 +42,34 @@ import { checkForUpdate } from "@wailsnet/plugin-updater";  // 类型全自动
 ```
 
 ---
+
+### 1.3 插件资源和命令封装
+
+使用 `builder.UsePlugin(...)` 注册插件时，宿主会读取可选属性 `IPlugin.FrontendAssets`。例如，名为 `reports` 的插件可以声明一个前端模块。
+
+```csharp
+public PluginAssets? FrontendAssets => new("1.0.0", new Dictionary<string, byte[]>
+{
+    ["index.js"] = "export const title = 'Reports';"u8.ToArray()
+});
+```
+
+构建时宿主复制文件内容。前端可读取 `/__wails_plugins/reports/manifest.json` 的 `name`、`version`、`files` 和 `commands`，按需加载 `/__wails_plugins/reports/index.js`。插件名使用单个路径段，资源相对路径允许英文字母、数字、点、下划线、短横线和目录分隔符，`manifest.json` 由框架保留。
+
+使用 `wails-net generate --commands-manifest commands.manifest.json --output bindings` 生成 `commands.ts`。命令保留原有具名函数，并按注册插件分组，例如 `plugins.reports["report.open"]()`。旧清单没有插件归属时只生成具名函数。基础返回类型由注册签名推导，复杂 DTO 等缺少确定序列化契约的返回值使用 `unknown`。
+
+### 1.4 发布指定的本地文件
+
+```csharp
+builder.Configure(options => options.Assets.PublishedFiles["images/logo.png"] = "media/logo.png");
+```
+
+```ts
+import { convertFileSrc } from "@wailsnet/runtime";
+const logo = convertFileSrc("images/logo.png");
+```
+
+相对磁盘路径以 `AppContext.BaseDirectory` 为基准，文件须在构建宿主时存在。前端传入登记过的别名，得到同源路径 `/__wails_assets/images/logo.png`。该映射面向应用的所有窗口，只用于可公开给这些窗口的文件。资源请求会将文件完整读入内存，暂不建议用于大型视频。
 
 ## 2. 双包架构总览
 

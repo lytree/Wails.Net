@@ -191,6 +191,9 @@ public sealed partial class LinuxWebviewWindow : IWebviewWindowImpl, IDisposable
     /// </summary>
     private readonly WindowRuntimeBootstrap _runtimeBootstrap;
 
+    /// <inheritdoc />
+    public WindowRuntimeStatus? RuntimeStatus => _runtimeBootstrap.Status;
+
     /// <summary>
     /// JSON 序列化选项，用于 IPC 响应序列化。
     /// 对应 Win32 平台 Win32WebviewWindow._jsonOptions。
@@ -623,9 +626,9 @@ public sealed partial class LinuxWebviewWindow : IWebviewWindowImpl, IDisposable
             // 注入成功；ready 事件待「导航完成」后由 WindowRuntimeBootstrap 统一派发。
             _runtimeBootstrap.MarkRuntimeInjected();
         }
-        catch
+        catch (Exception ex)
         {
-            // 运行时注入失败时忽略，不影响窗口正常使用
+            _runtimeBootstrap.RegistrationFailed(ex);
         }
     }
 

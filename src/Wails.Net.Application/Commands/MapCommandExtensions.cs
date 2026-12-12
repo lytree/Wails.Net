@@ -212,7 +212,7 @@ public static class MapCommandExtensions
     public static CommandRegistry MapCommand<TResult>(this CommandRegistry registry, string name, Func<TResult> handler)
     {
         ArgumentNullException.ThrowIfNull(handler);
-        return registry.Register(name, (instance, parameters, ctx) =>
+        return registry.RegisterResult<TResult>(name, (instance, parameters, ctx) =>
         {
             var result = handler();
             return Task.FromResult<object?>(result);
@@ -233,7 +233,7 @@ public static class MapCommandExtensions
         Func<ICommandContext, TResult> handler)
     {
         ArgumentNullException.ThrowIfNull(handler);
-        return registry.Register(name, (instance, parameters, ctx) =>
+        return registry.RegisterResult<TResult>(name, (instance, parameters, ctx) =>
         {
             var result = handler(ctx!);
             return Task.FromResult<object?>(result);
@@ -256,7 +256,7 @@ public static class MapCommandExtensions
     {
         ArgumentNullException.ThrowIfNull(handler);
         var options = _jsonOptions;
-        return registry.Register(name, (instance, parameters, ctx) =>
+        return registry.RegisterResult<TResult>(name, (instance, parameters, ctx) =>
         {
             var arg = Deserialize<T>(parameters, options);
             var result = handler(arg);
@@ -280,7 +280,7 @@ public static class MapCommandExtensions
     {
         ArgumentNullException.ThrowIfNull(handler);
         var options = _jsonOptions;
-        return registry.Register(name, (instance, parameters, ctx) =>
+        return registry.RegisterResult<TResult>(name, (instance, parameters, ctx) =>
         {
             var arg = Deserialize<T>(parameters, options);
             var result = handler(ctx!, arg);
@@ -417,7 +417,7 @@ public static class MapCommandExtensions
         Func<Task<TResult>> handler)
     {
         ArgumentNullException.ThrowIfNull(handler);
-        return registry.Register(name, async (instance, parameters, ctx) =>
+        return registry.RegisterResult<TResult>(name, async (instance, parameters, ctx) =>
         {
             var result = await handler().ConfigureAwait(false);
             return result;
@@ -440,7 +440,7 @@ public static class MapCommandExtensions
     {
         ArgumentNullException.ThrowIfNull(handler);
         var options = _jsonOptions;
-        return registry.Register(name, async (instance, parameters, ctx) =>
+        return registry.RegisterResult<TResult>(name, async (instance, parameters, ctx) =>
         {
             var arg = Deserialize<T>(parameters, options);
             var result = await handler(arg).ConfigureAwait(false);
@@ -482,7 +482,7 @@ public static class MapCommandExtensions
         Func<ICommandContext, Task<TResult>> handler)
     {
         ArgumentNullException.ThrowIfNull(handler);
-        return registry.Register(name, async (instance, parameters, ctx) =>
+        return registry.RegisterResult<TResult>(name, async (instance, parameters, ctx) =>
         {
             var result = await handler(ctx!).ConfigureAwait(false);
             return result;
@@ -505,7 +505,7 @@ public static class MapCommandExtensions
     {
         ArgumentNullException.ThrowIfNull(handler);
         var options = _jsonOptions;
-        return registry.Register(name, async (instance, parameters, ctx) =>
+        return registry.RegisterResult<TResult>(name, async (instance, parameters, ctx) =>
         {
             var arg = Deserialize<T>(parameters, options);
             var result = await handler(ctx!, arg).ConfigureAwait(false);
@@ -530,7 +530,7 @@ public static class MapCommandExtensions
     {
         ArgumentNullException.ThrowIfNull(handler);
         var options = _jsonOptions;
-        return registry.Register(name, async (instance, parameters, ctx) =>
+        return registry.RegisterResult<TResult>(name, async (instance, parameters, ctx) =>
         {
             var (a1, a2) = ParseArgs2<T1, T2>(parameters, options);
             var result = await handler(ctx!, a1, a2).ConfigureAwait(false);
@@ -548,7 +548,7 @@ public static class MapCommandExtensions
     {
         ArgumentNullException.ThrowIfNull(handler);
         var options = _jsonOptions;
-        return registry.Register(name, async (instance, parameters, ctx) =>
+        return registry.RegisterResult<TResult>(name, async (instance, parameters, ctx) =>
         {
             var (a1, a2) = ParseArgs2<T1, T2>(parameters, options);
             var result = await handler(a1, a2).ConfigureAwait(false);
@@ -566,7 +566,7 @@ public static class MapCommandExtensions
     {
         ArgumentNullException.ThrowIfNull(handler);
         var options = _jsonOptions;
-        return registry.Register(name, async (instance, parameters, ctx) =>
+        return registry.RegisterResult<TResult>(name, async (instance, parameters, ctx) =>
         {
             var (a1, a2, a3) = ParseArgs3<T1, T2, T3>(parameters, options);
             var result = await handler(ctx!, a1, a2, a3).ConfigureAwait(false);
@@ -584,7 +584,7 @@ public static class MapCommandExtensions
     {
         ArgumentNullException.ThrowIfNull(handler);
         var options = _jsonOptions;
-        return registry.Register(name, async (instance, parameters, ctx) =>
+        return registry.RegisterResult<TResult>(name, async (instance, parameters, ctx) =>
         {
             var (a1, a2, a3, a4) = ParseArgs4<T1, T2, T3, T4>(parameters, options);
             var result = await handler(ctx!, a1, a2, a3, a4).ConfigureAwait(false);
@@ -603,7 +603,7 @@ public static class MapCommandExtensions
     {
         ArgumentNullException.ThrowIfNull(handler);
         var options = _jsonOptions;
-        return registry.Register(name, async (instance, parameters, ctx) =>
+        return registry.RegisterResult<TResult>(name, async (instance, parameters, ctx) =>
         {
             var (a1, a2, a3, a4, a5, a6, a7) = ParseArgs7<T1, T2, T3, T4, T5, T6, T7>(parameters, options);
             var result = await handler(ctx!, a1, a2, a3, a4, a5, a6, a7).ConfigureAwait(false);
@@ -661,7 +661,7 @@ public static class MapCommandExtensions
     {
         ArgumentNullException.ThrowIfNull(handler);
         var options = _jsonOptions;
-        return registry.Register(name, (instance, parameters, ctx) =>
+        return registry.RegisterResult<TResult>(name, (instance, parameters, ctx) =>
         {
             var (a1, a2) = ParseArgs2<T1, T2>(parameters, options);
             var result = handler(ctx!, a1, a2);
@@ -679,7 +679,7 @@ public static class MapCommandExtensions
     {
         ArgumentNullException.ThrowIfNull(handler);
         var options = _jsonOptions;
-        return registry.Register(name, (instance, parameters, ctx) =>
+        return registry.RegisterResult<TResult>(name, (instance, parameters, ctx) =>
         {
             var (a1, a2, a3) = ParseArgs3<T1, T2, T3>(parameters, options);
             var result = handler(ctx!, a1, a2, a3);
@@ -697,7 +697,7 @@ public static class MapCommandExtensions
     {
         ArgumentNullException.ThrowIfNull(handler);
         var options = _jsonOptions;
-        return registry.Register(name, (instance, parameters, ctx) =>
+        return registry.RegisterResult<TResult>(name, (instance, parameters, ctx) =>
         {
             var (a1, a2, a3) = ParseArgs3<T1, T2, T3>(parameters, options);
             var result = handler(a1, a2, a3);
@@ -715,7 +715,7 @@ public static class MapCommandExtensions
     {
         ArgumentNullException.ThrowIfNull(handler);
         var options = _jsonOptions;
-        return registry.Register(name, (instance, parameters, ctx) =>
+        return registry.RegisterResult<TResult>(name, (instance, parameters, ctx) =>
         {
             var (a1, a2) = ParseArgs2<T1, T2>(parameters, options);
             var result = handler(a1, a2);
@@ -837,11 +837,11 @@ public static class MapCommandExtensions
         params string[] requiredCapabilities)
     {
         ArgumentNullException.ThrowIfNull(handler);
-        return registry.Register(name, (instance, parameters, ctx) =>
+        return registry.RegisterResult<TResult>(name, (instance, parameters, ctx) =>
         {
             var result = handler();
             return Task.FromResult<object?>(result);
-        }, requiredCapabilities);
+        }, requiredCapabilities: requiredCapabilities);
     }
 
     /// <summary>
@@ -860,11 +860,11 @@ public static class MapCommandExtensions
         params string[] requiredCapabilities)
     {
         ArgumentNullException.ThrowIfNull(handler);
-        return registry.Register(name, (instance, parameters, ctx) =>
+        return registry.RegisterResult<TResult>(name, (instance, parameters, ctx) =>
         {
             var result = handler(ctx!);
             return Task.FromResult<object?>(result);
-        }, requiredCapabilities);
+        }, requiredCapabilities: requiredCapabilities);
     }
 
     // ============================================================
@@ -1022,7 +1022,7 @@ public static class MapCommandExtensions
     {
         ArgumentNullException.ThrowIfNull(handler);
         var options = _jsonOptions;
-        return registry.Register(name, (instance, parameters, ctx) =>
+        return registry.RegisterResult<TResult>(name, (instance, parameters, ctx) =>
         {
             var arg = Deserialize<T>(parameters, options);
             var result = handler(arg);
@@ -1052,7 +1052,7 @@ public static class MapCommandExtensions
         CommandSecurity? security)
     {
         ArgumentNullException.ThrowIfNull(handler);
-        return registry.Register(name, (instance, parameters, ctx) =>
+        return registry.RegisterResult<TResult>(name, (instance, parameters, ctx) =>
         {
             var result = handler(ctx!);
             return Task.FromResult<object?>(result);
@@ -1075,7 +1075,7 @@ public static class MapCommandExtensions
         CommandSecurity? security)
     {
         ArgumentNullException.ThrowIfNull(handler);
-        return registry.Register(name, (instance, parameters, ctx) =>
+        return registry.RegisterResult<TResult>(name, (instance, parameters, ctx) =>
         {
             var result = handler();
             return Task.FromResult<object?>(result);
@@ -1123,7 +1123,7 @@ public static class MapCommandExtensions
     {
         ArgumentNullException.ThrowIfNull(handler);
         var options = _jsonOptions;
-        return registry.Register(name, (instance, parameters, ctx) =>
+        return registry.RegisterResult<TResult>(name, (instance, parameters, ctx) =>
         {
             var arg = Deserialize<T>(parameters, options);
             var result = handler(ctx!, arg);
@@ -1147,7 +1147,7 @@ public static class MapCommandExtensions
         CommandSecurity? security)
     {
         ArgumentNullException.ThrowIfNull(handler);
-        return registry.Register(name, async (instance, parameters, ctx) =>
+        return registry.RegisterResult<TResult>(name, async (instance, parameters, ctx) =>
         {
             var result = await handler().ConfigureAwait(false);
             return (object?)result;
@@ -1254,7 +1254,7 @@ public static class MapCommandExtensions
     {
         ArgumentNullException.ThrowIfNull(handler);
         var options = _jsonOptions;
-        return registry.Register(name, (instance, parameters, ctx) =>
+        return registry.RegisterResult<TResult>(name, (instance, parameters, ctx) =>
         {
             var (a1, a2) = ParseArgs2<T1, T2>(parameters, options);
             var result = handler(a1, a2);
@@ -1274,7 +1274,7 @@ public static class MapCommandExtensions
     {
         ArgumentNullException.ThrowIfNull(handler);
         var options = _jsonOptions;
-        return registry.Register(name, async (instance, parameters, ctx) =>
+        return registry.RegisterResult<TResult>(name, async (instance, parameters, ctx) =>
         {
             var arg = Deserialize<T>(parameters, options);
             var result = await handler(arg).ConfigureAwait(false);
@@ -1314,7 +1314,7 @@ public static class MapCommandExtensions
     {
         ArgumentNullException.ThrowIfNull(handler);
         var options = _jsonOptions;
-        return registry.Register(name, async (instance, parameters, ctx) =>
+        return registry.RegisterResult<TResult>(name, async (instance, parameters, ctx) =>
         {
             var (a1, a2) = ParseArgs2<T1, T2>(parameters, options);
             var result = await handler(a1, a2).ConfigureAwait(false);
@@ -1413,7 +1413,7 @@ public static class MapCommandExtensions
     {
         ArgumentNullException.ThrowIfNull(handler);
         var options = _jsonOptions;
-        return registry.Register(name, (instance, parameters, ctx) =>
+        return registry.RegisterResult<TResult>(name, (instance, parameters, ctx) =>
         {
             var (a1, a2, a3) = ParseArgs3<T1, T2, T3>(parameters, options);
             var result = handler(a1, a2, a3);
@@ -1450,7 +1450,7 @@ public static class MapCommandExtensions
         CommandSecurity? security)
     {
         ArgumentNullException.ThrowIfNull(handler);
-        return registry.Register(name, async (instance, parameters, ctx) =>
+        return registry.RegisterResult<TResult>(name, async (instance, parameters, ctx) =>
         {
             var result = await handler(ctx!).ConfigureAwait(false);
             return (object?)result;
@@ -1468,7 +1468,7 @@ public static class MapCommandExtensions
     {
         ArgumentNullException.ThrowIfNull(handler);
         var options = _jsonOptions;
-        return registry.Register(name, async (instance, parameters, ctx) =>
+        return registry.RegisterResult<TResult>(name, async (instance, parameters, ctx) =>
         {
             var arg = Deserialize<T>(parameters, options);
             var result = await handler(ctx!, arg).ConfigureAwait(false);
@@ -1487,7 +1487,7 @@ public static class MapCommandExtensions
     {
         ArgumentNullException.ThrowIfNull(handler);
         var options = _jsonOptions;
-        return registry.Register(name, async (instance, parameters, ctx) =>
+        return registry.RegisterResult<TResult>(name, async (instance, parameters, ctx) =>
         {
             var (a1, a2) = ParseArgs2<T1, T2>(parameters, options);
             var result = await handler(ctx!, a1, a2).ConfigureAwait(false);
@@ -1506,7 +1506,7 @@ public static class MapCommandExtensions
     {
         ArgumentNullException.ThrowIfNull(handler);
         var options = _jsonOptions;
-        return registry.Register(name, async (instance, parameters, ctx) =>
+        return registry.RegisterResult<TResult>(name, async (instance, parameters, ctx) =>
         {
             var (a1, a2, a3) = ParseArgs3<T1, T2, T3>(parameters, options);
             var result = await handler(ctx!, a1, a2, a3).ConfigureAwait(false);
@@ -1525,7 +1525,7 @@ public static class MapCommandExtensions
     {
         ArgumentNullException.ThrowIfNull(handler);
         var options = _jsonOptions;
-        return registry.Register(name, async (instance, parameters, ctx) =>
+        return registry.RegisterResult<TResult>(name, async (instance, parameters, ctx) =>
         {
             var (a1, a2, a3, a4) = ParseArgs4<T1, T2, T3, T4>(parameters, options);
             var result = await handler(ctx!, a1, a2, a3, a4).ConfigureAwait(false);
@@ -1544,7 +1544,7 @@ public static class MapCommandExtensions
     {
         ArgumentNullException.ThrowIfNull(handler);
         var options = _jsonOptions;
-        return registry.Register(name, async (instance, parameters, ctx) =>
+        return registry.RegisterResult<TResult>(name, async (instance, parameters, ctx) =>
         {
             var (a1, a2, a3, a4, a5, a6, a7) = ParseArgs7<T1, T2, T3, T4, T5, T6, T7>(parameters, options);
             var result = await handler(ctx!, a1, a2, a3, a4, a5, a6, a7).ConfigureAwait(false);

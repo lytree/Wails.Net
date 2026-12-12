@@ -256,6 +256,24 @@ public sealed class DesktopApplicationBuilderTests
     }
 
     [Test]
+    public async Task Build_PluginWithAssets_ReplaysManifestWhenAssetServerChanges()
+    {
+        var builder = DesktopApplicationBuilder.CreateBuilder();
+        var plugin = Substitute.For<IPlugin>();
+        plugin.Name.Returns("reports");
+        plugin.FrontendAssets.Returns(new PluginAssets("1", new Dictionary<string, byte[]> { ["index.js"] = "ok"u8.ToArray() }));
+        plugin.When(p => p.Configure(Arg.Any<IPluginContext>())).Do(call =>
+            call.Arg<IPluginContext>().Commands.MapCommand("report.open", () => "ok", CommandSecurity.Public()));
+        builder.UsePlugin(plugin);
+        var app = builder.Build().Application;
+        var response = await app.AssetServer!.ServeAsync("/__wails_plugins/reports/manifest.json");
+        await Assert.That(System.Text.Encoding.UTF8.GetString(response)).Contains("report.open");
+        app.AssetServer = new Wails.Net.AssetServer.AssetServer(new Wails.Net.AssetServer.AssetOptions());
+        var script = await app.AssetServer.ServeAsync("/__wails_plugins/reports/index.js");
+        await Assert.That(System.Text.Encoding.UTF8.GetString(script)).IsEqualTo("ok");
+    }
+
+    [Test]
     public async Task Build_CollectsCommandMiddlewares_FromDI()
     {
         // 安排：通过插件注册一条命令，并在 DI 注册中间件实例

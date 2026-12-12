@@ -74,6 +74,20 @@ public partial class Application
     /// 资源服务器实例。
     /// </summary>
     private Wails.Net.AssetServer.AssetServer? _assetServer;
+    private Wails.Net.AssetServer.Routes.AssetRoutes? _assetRoutes;
+
+    internal void ConfigureAssetRoutes(Wails.Net.AssetServer.Routes.AssetRoutes routes)
+    {
+        _assetRoutes = routes;
+        if (_assetServer is null)
+        {
+            AssetServer = new Wails.Net.AssetServer.AssetServer(new Wails.Net.AssetServer.AssetOptions());
+        }
+        else
+        {
+            _assetServer.Routes = routes;
+        }
+    }
 
     /// <summary>
     /// dev 模式资产反向代理（P2-12）。宿主配置了 <c>DevServerUrl</c> 时创建并注入；
@@ -222,6 +236,10 @@ public partial class Application
         set
         {
             _assetServer = value;
+            if (value is not null && _assetRoutes is not null)
+            {
+                value.Routes = _assetRoutes;
+            }
             _serviceRoutes.FlushTo(value);
             ReplayCspConfiguration(value);
         }

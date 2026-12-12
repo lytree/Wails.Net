@@ -145,6 +145,9 @@ public sealed class MacOSWebviewWindow : IWebviewWindowImpl
     /// </summary>
     private readonly WindowRuntimeBootstrap _runtimeBootstrap;
 
+    /// <inheritdoc />
+    public WindowRuntimeStatus? RuntimeStatus => _runtimeBootstrap.Status;
+
     /// <summary>
     /// 原生消息回调（SetNativeMessageHandler 注册）。
     /// </summary>
@@ -581,9 +584,9 @@ public sealed class MacOSWebviewWindow : IWebviewWindowImpl
             // 注入成功；ready 事件待「导航完成」后由 WindowRuntimeBootstrap 统一派发。
             _runtimeBootstrap.MarkRuntimeInjected();
         }
-        catch
+        catch (Exception ex)
         {
-            // 运行时注入失败时忽略，不影响窗口正常使用。
+            _runtimeBootstrap.RegistrationFailed(ex);
         }
     }
 #endif

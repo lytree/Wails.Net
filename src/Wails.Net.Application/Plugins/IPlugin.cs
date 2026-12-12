@@ -2,6 +2,11 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace Wails.Net.Application.Plugins;
 
+/// <summary>插件前端资源声明，对应 Wails v3 插件的静态资源。文件名使用相对路径。</summary>
+/// <param name="Version">资源版本。</param>
+/// <param name="Files">相对路径与文件字节的映射。</param>
+public sealed record PluginAssets(string Version, IReadOnlyDictionary<string, byte[]> Files);
+
 /// <summary>
 /// 插件接口。
 /// 借鉴 Tauri v2 的插件设计，提供 ASP.NET Core 风格的服务注册和配置。
@@ -19,6 +24,9 @@ public interface IPlugin
 {
     /// <summary>插件名称</summary>
     string Name { get; }
+
+    /// <summary>可选前端资源，挂载到 /__wails_plugins/{name}/，由前端按需加载。</summary>
+    PluginAssets? FrontendAssets => null;
 
     /// <summary>
     /// 注册插件依赖的服务到 DI 容器。

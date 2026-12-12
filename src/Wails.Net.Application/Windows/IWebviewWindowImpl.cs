@@ -1,6 +1,7 @@
 using Wails.Net.Application.Logging;
 using Wails.Net.Application.Menus;
 using Wails.Net.Application.Screens;
+using Wails.Net.Application.Webview;
 
 namespace Wails.Net.Application.Windows;
 
@@ -35,6 +36,9 @@ public enum TitleBarStyle
 /// </summary>
 public interface IWebviewWindowImpl
 {
+    /// <summary>获取窗口运行时初始化状态，未提供诊断的平台返回 null。对应 WindowRuntimeReady。</summary>
+    WindowRuntimeStatus? RuntimeStatus => null;
+
     /// <summary>
     /// 获取窗口 ID。
     /// <para>

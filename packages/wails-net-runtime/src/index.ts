@@ -55,6 +55,7 @@ import type {
 
 /** 命名空间集合（核心 API）。 */
 const namespaces = {
+  convertFileSrc,
   /**
    * 打开一个在 Go 端用 `app.HandleStream(name, handler)` 声明的双向字节流。
    * server 构建下返回真实 WebSocket，其余情况返回 {@link WailsSocket}。
@@ -77,6 +78,15 @@ export const wails: WailsSdk = {
 
 export { call, bindings, events, query, invoke, cancel };
 export { defineCommand } from "./core/commands.js";
+
+/** 将宿主 Assets.PublishedFiles 中的资源别名转换为当前应用下的 URL。 */
+export function convertFileSrc(alias: string): string {
+  if (alias.split("/").some(part => !/^[A-Za-z0-9._-]+$/.test(part) || part === "." || part === "..")) {
+    throw new TypeError("无效的资源别名");
+  }
+  return `/__wails_assets/${alias}`;
+}
+
 export type { PackMode } from "./core/commands.js";
 // 双向通道（RH-IPC-05）
 export { createChannel, ChannelClosedError } from "./core/channel.js";

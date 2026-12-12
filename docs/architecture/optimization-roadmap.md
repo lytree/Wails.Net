@@ -162,7 +162,7 @@ P0 批次已随提交 `6ad3d2d`（2026-08-10）落地，状态如下：
 
 **本轮部分完成 / 遗留（需后续批次）：**
 
-- ⚠️ OPT-RUNTIME-002 剩余：Android `WindowRuntimeReady` 派发（Android 无页面级 runtime 注入点，需在页面加载完成回调补派发）。
+- OPT-RUNTIME-002 已接入四平台 `WindowRuntimeReady`。Android 通过 `WailsWebViewClient.OnPageFinished` 通知导航完成。独立的 IPC 就绪等待仍待补充。
 - ✅ OPT-IPC-003 剩余项已关闭：`HttpTransport` 不再"待接入 fallback 链"，而是按决策 (a) 删除；默认策略 `CreateFallbackTransports` 保留为空列表，链路本身（Run 启动 / 关闭逆序停止）仍供自定义策略使用。
 - ⚠️ OPT-RUNTIME-001 `Application` 职责拆分（2026-11-16：协调器化 + partial 拆分落地，主文件 1738 → 775 行，见加固计划 §4.2）、OPT-PLUGIN-001~003 插件资产/清单、OPT-SEC-005 asset protocol scope、OPT-RUNTIME-003 Channels 加密层（协议层已落地，加密有意延后）、OPT-TEST-001~003 测试补齐：部分落地，列入后续批次。
 
@@ -580,7 +580,7 @@ public interface IIpcTransportStrategy
 
 #### 现状
 
-后端插件体系已经成型，但 Wails v3 beta 风格的“插件携带前端资源和脚本”仍需补齐。当前插件更偏后端命令包，前端 runtime 和插件前端 API 之间缺少统一安装体验。
+2026-12-12 已通过 `IPlugin.FrontendAssets` 和 `AssetRoutes.MapPlugin` 接入插件静态资源。宿主提供清单和资源路径，前端按需加载。下方保留最初的接口提案，实际用法见[插件指南](../development/plugin-packaging.md)。
 
 #### 修改建议
 
@@ -774,7 +774,7 @@ capability 文件仅启动期加载（`CapabilityFileLoader.cs:36-69` 目录扫�
 
 #### 现状
 
-前端访问本地文件目前只能通过 `FileSystem` 插件命令（后端 `FileSystemScope` 路径前缀校验），**没有受控的自定义资源协议**：全库无 `asset://` 协议、无 `convertFileSrc` 等价 API（仅 `docs/development/testing-strategy.md` mock 清单提及）。Wails.Net 目前仅有 `FileSystemScope` / `UrlScope`，缺少 asset protocol scope。
+2026-12-12 已支持 `Assets.PublishedFiles` 精确映射和 `convertFileSrc(alias)`。文件通过同源 `/__wails_assets/` 路由提供。宿主配置对全部窗口生效，按窗口与 capability 的范围控制仍待实现。
 
 #### 修改建议
 
@@ -827,7 +827,7 @@ capability 文件仅启动期加载（`CapabilityFileLoader.cs:36-69` 目录扫�
 | `EnableDragAndDrop` 死选项 | `src/Wails.Net.Application/Windows/IWebviewWindowImpl.cs`（`WebviewWindowOptions.cs:149`） | 平台层无消费者；实际拖放由 `ApplicationOptions.DragAndDrop`（`:151`）驱动 |
 | log 插件 TS 空壳 | `packages/wails-net-plugin-log/src/index.ts` | 仅 4 行 import，无实际 API；后端 `log.*` 命令已完整 |
 | `_startedTcs` 语义错位 | `Hosting/DesktopHostedService.cs:17` | 从未被 await 的"退出信号"，随 §5.3 OPT-RUNTIME-002 一并处理 |
-| `Routes\` 空目录 | `src/Wails.Net.AssetServer/Routes/` | 空目录，待 §5.4 插件资产路由落地时启用或移除 |
+| `Routes\` 目录 | `src/Wails.Net.AssetServer/Routes/` | 已启用，提供插件资产和文件别名路由 |
 
 #### 验收标准
 
@@ -932,6 +932,20 @@ capability 文件仅启动期加载（`CapabilityFileLoader.cs:36-69` 目录扫�
 
 ## 9. 验收清单
 
+### 2026-12-12 分批整改
+
+| 批次 | 代码进度 | 仍需验证 |
+|---|---|---|
+| 1 · FIX-01、02、05、07 | 发布依赖测试和版本检查。更新归档无目标、目标不唯一或安装失败时报告错误。 | CI 作业依赖、异常事件顺序 |
+| 2 · FIX-03、04、06 | Windows 等待脚本注册后导航，失败重试一次。普通 Windows 单文件更新需设置 `UpdaterConfig.PackageKind = UpdatePackageKind.SingleExecutable`，默认把 .exe 当作安装程序。 | WebView2 首屏、控制器重建、真实单文件进程替换和恢复 |
+| 3 · FIX-08、ADD-04 | `WebviewWindow.RuntimeStatus` 提供脚本、导航、就绪及失败信息。未提供诊断的实现返回 null。 | 四平台原生回调时序，尤其 Android 页面加载与 macOS 注入 |
+| 4 · ADD-01～03 | 插件资源清单与路由、显式文件别名、按插件分组的 TypeScript 命令已接入。用法见[插件指南](../development/plugin-packaging.md)。 | 原生 WebView 加载、复杂 DTO 类型、按窗口授权与大文件分段读取 |
+| 5 · ADD-05～10 | 更新器等待平台启动确认，事件分发移入 `Application.Events.cs`。CI 增加 SDK 消费者构建、NativeAOT 生成检查、平台声明汇总和性能采样。 | 实际升级、跨平台 AOT、NuGet 包还原和性能预算校准 |
+
+窗口就绪指当前控制器首次满足脚本和导航条件。Android 无需独立注册脚本。该状态不代表前端业务代码执行完毕或 IPC 已可用。
+
+### 原架构优化验收
+
 完成全部优化后，项目应满足：
 
 - [ ] `docs/fusion-strategy-comparison.md` 与当前代码状态一致。（✅ 2026-08-10）
@@ -943,13 +957,13 @@ capability 文件仅启动期加载（`CapabilityFileLoader.cs:36-69` 目录扫�
 - [ ] 模板/示例默认 Strict + capabilities 示例 + CSP（§4.6）。（✅ 2026-08-15）
 - [ ] capability 文件在构建期校验（§5.6）。（✅ 2026-08-15：`wails-net check` + build 前置）
 - [ ] 事件支持通配符订阅与跨窗口定向（§5.5）。（✅ 2026-08-15：后端 + 前端）
-- [ ] Host/UI/Window/IPC ready 状态明确可等待（含 Linux/Android `WindowRuntimeReady`）。（🟡 核心完成 2026-08-15；Android 待补）
-- [ ] asset protocol scope 生效并有测试（§6.4）。（❌ 后续批次）
-- [ ] 插件可声明并承载前端资产。（❌ 后续批次）
-- [ ] 插件命令、权限和前端 API 有统一清单。（🟡 2026-11-14：plugins.manifest 已按插件分组输出 Commands/PermissionSets，302 条内置命令全部显式安全姿态；前端 wrapper 全量生成未做）
-- [ ] `Application` 内部职责进一步拆分。（❌ 后续批次）
-- [ ] 源生成器、前端 runtime、安全拒绝路径和 IPC 全链路有测试覆盖。（❌ 后续批次）
-- [ ] 死代码与空壳项全部处置（§6.6）。（🟡 大部分 2026-08-15；`HttpTransport` 已于 2026-11-15 删除，`Routes/` 空目录仍待插件资产路由一起落地）
+- [ ] Host/UI/Window/IPC ready 状态明确可等待。平台启动可等待，四平台已接入窗口事件，独立 IPC 等待待补。
+- [ ] 资源访问已支持应用级精确别名，按窗口和 capability 限制仍待补充。
+- [x] 插件可通过 `IPlugin.FrontendAssets` 声明资源并由 AssetServer 承载。
+- [ ] 命令清单已保留插件归属、参数、权限及基础返回类型。复杂 DTO 和事件生成仍待补充。
+- [x] `Application` 的事件分发方法已拆分到 `Application.Events.cs`。
+- [ ] 源生成器、前端 runtime、安全拒绝路径和 IPC 全链路有测试覆盖。已有 `Wails.Net.SourceGenerators.Tests` 和 `test-frontend` 作业，全链路覆盖仍需核对。
+- [ ] 继续核对 §6.6 剩余项。`HttpTransport` 已删除，`Routes/` 已承载插件和本地文件路由。
 
 ---
 
@@ -967,15 +981,15 @@ capability 文件仅启动期加载（`CapabilityFileLoader.cs:36-69` 目录扫�
 | OPT-SEC-002 | `Capability.platforms`（✅ 2026-08-10） |
 | OPT-SEC-003 | 安全模板与迁移指南（✅ 2026-08-15，见 §4.6 清单全部完成） |
 | OPT-SEC-004 | capability 构建期校验（✅ 2026-08-15：`wails-net check` + build 前置校验） |
-| OPT-SEC-005 | asset protocol scope / `convertFileSrc`（未动，后续批次） |
+| OPT-SEC-005 | `convertFileSrc` 接入明确发布的文件别名，按窗口授权待补 |
 | OPT-SEC-006 | CSP 模板默认启用（✅ 2026-08-15，并入 OPT-SEC-003） |
 | OPT-EVENT-001 | 事件通配符订阅（✅ 2026-08-15，后端 + 前端） |
 | OPT-EVENT-002 | 跨窗口定向事件（✅ 2026-08-15，后端 + 前端 + 传输层过滤） |
-| OPT-PLUGIN-001 | 插件资产 manifest（未动，后续批次） |
-| OPT-PLUGIN-002 | AssetServer 插件资源路由（未动，后续批次；`Routes/` 空目录待启用或移除） |
+| OPT-PLUGIN-001 | 插件资产 manifest 已接入，前端按需加载 |
+| OPT-PLUGIN-002 | AssetServer 插件资源路由见 `Routes/AssetRoutes.cs` |
 | OPT-PLUGIN-003 | 插件命令权限清单生成（✅ 2026-08-19：R3-C 生成器 + 注册表；R3-D.A CLI 自动加载） |
 | OPT-RUNTIME-001 | `Application` 职责拆分（未动，后续批次） |
-| OPT-RUNTIME-002 | 生命周期 ready 状态建模（核心 ✅ 2026-08-15：`ApplicationLifecycleState` + `PlatformStarted` + `_startedTcs` 移除 + Linux `WindowRuntimeReady`；Android `WindowRuntimeReady` 待补） |
+| OPT-RUNTIME-002 | 生命周期 ready 状态建模。四平台窗口就绪通知已接入，剩余工作见 §9。 |
 | OPT-RUNTIME-003 | Channels 加密层（协议层 2026-11-16 已落地；加密有意延后，见 §6.5） |
 | OPT-CLEANUP-001 | 死代码与空壳清理（大部分 ✅ 2026-08-15：`EnableDragAndDrop` 移除、log 插件 TS 补齐、`_startedTcs` 修正、`HttpTransport` 决策记录、`Routes/` 空目录记录） |
 | OPT-TEST-001 | 源生成器测试补齐（含 EventMetadata/ScopeParameter 生成器） |

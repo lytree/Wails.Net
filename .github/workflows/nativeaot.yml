@@ -112,12 +112,35 @@ jobs:
           $exe = Join-Path ${{ env.AOT_OUTPUT }} "${{ matrix.exe_name }}"
           $manifest = Join-Path ${{ runner.temp }} "commands.manifest.json"
           @'
-          {"version":"1","generatedAt":"2026-08-15T00:00:00Z","commands":[{"name":"app.greet","requiredCapabilities":[],"anonymous":true,"parameters":[]}]}
+          {"version":"1","generatedAt":"2026-08-15T00:00:00Z","commands":[{"name":"app.greet","pluginName":"demo","requiredCapabilities":[],"anonymous":true,"parameters":["arg0: string"],"returnType":"string"}]}
           '@ | Set-Content $manifest -Encoding UTF8
           & $exe generate --commands-manifest $manifest --output ${{ runner.temp }}/aot-gen-out
           if ($LASTEXITCODE -ne 0) { Write-Host "generate 执行失败"; exit 1 }
           if (-not (Test-Path (Join-Path ${{ runner.temp }} "aot-gen-out/commands.ts"))) { Write-Host "commands.ts 未生成"; exit 1 }
-          Write-Host "generate 冒烟测试通过：commands.ts 已生成"
+          $ts = Get-Content (Join-Path ${{ runner.temp }} "aot-gen-out/commands.ts") -Raw
+          if (!$ts.Contains("['demo']") -or !$ts.Contains("['app.greet']: appGreet") -or !$ts.Contains("arg0: string): Promise<string>")) {
+            throw "NativeAOT 生成结果缺少插件归属、命令引用或参数类型"
+          }
+
+      - name: 记录 CLI 启动耗时及产物大小
+        shell: pwsh
+        env:
+          STARTUP_BUDGET_MS: ${{ vars.AOT_STARTUP_BUDGET_MS }}
+        run: |
+          $exe = Join-Path ${{ env.AOT_OUTPUT }} "${{ matrix.exe_name }}"
+          $samples = foreach ($i in 1..7) {
+            $watch = [Diagnostics.Stopwatch]::StartNew()
+            & $exe --version | Out-Null
+            $watch.Stop()
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            $watch.Elapsed.TotalMilliseconds
+          }
+          $median = [math]::Round(($samples | Sort-Object)[3], 2)
+          $size = (Get-Item $exe).Length
+          "NativeAOT ${{ matrix.rid }} · --version 启动中位数（7 次） $median ms · 文件 $size 字节" >> $env:GITHUB_STEP_SUMMARY
+          if ($env:STARTUP_BUDGET_MS -and $median -gt [double]$env:STARTUP_BUDGET_MS) {
+            throw "CLI 启动耗时超出配置预算"
+          }
 
       # 校验 AOT 输出：不应存在任何托管程序集（.dll）。各平台的原生依赖库
       # （libSkiaSharp / e_sqlite3 / libsodium，后缀 .dll / .so / .dylib）予以豁免。

@@ -1,5 +1,13 @@
 namespace Wails.Net.Application.Webview;
 
+/// <summary>窗口初始化诊断，对应 Wails v3 的 WindowRuntimeReady 事件。</summary>
+/// <param name="ScriptReady">脚本已注册或该平台无需独立注册。</param>
+/// <param name="NavigationCompleted">已收到平台导航完成通知。</param>
+/// <param name="Ready">运行时已达到就绪条件。</param>
+/// <param name="FailureReason">初始化失败原因，正常时为空。</param>
+public readonly record struct WindowRuntimeStatus(
+    bool ScriptReady, bool NavigationCompleted, bool Ready, string? FailureReason);
+
 /// <summary>
 /// 窗口运行时引导协调器（RH-IPC-02）。
 /// <para>
@@ -41,6 +49,28 @@ public sealed class WindowRuntimeBootstrap
 
     /// <summary>WindowRuntimeReady 是否已派发（1 = 是）。</summary>
     private int _readyDispatched;
+    private string? _failureReason;
+
+    /// <summary>获取当前控制器的运行时就绪状态，对应 WindowRuntimeReady。</summary>
+    public WindowRuntimeStatus Status => new(
+        Volatile.Read(ref _injected) != 0,
+        Volatile.Read(ref _navigationCompleted) != 0,
+        Volatile.Read(ref _readyDispatched) != 0,
+        Volatile.Read(ref _failureReason));
+
+    internal void ReportFailure(string reason)
+    {
+        if (Volatile.Read(ref _readyDispatched) == 0)
+        {
+            Volatile.Write(ref _failureReason, reason);
+        }
+    }
+
+    internal void RegistrationFailed(Exception ex)
+    {
+        ReportFailure($"运行时脚本注册失败：{ex.Message}");
+        Volatile.Write(ref _scriptConsumed, 0);
+    }
 
     /// <summary>
     /// 构造窗口运行时引导协调器。
@@ -102,20 +132,67 @@ public sealed class WindowRuntimeBootstrap
         {
             js = _scriptFactory();
         }
-        catch
+        catch (Exception ex)
         {
-            // 脚本生成失败视为未注入，允许后续导航时重试。
-            js = null;
+            ReportFailure($"运行时脚本生成失败：{ex.Message}");
+            Volatile.Write(ref _scriptConsumed, 0);
+            return false;
         }
 
         if (string.IsNullOrEmpty(js))
         {
+            ReportFailure("运行时脚本为空。");
             Volatile.Write(ref _scriptConsumed, 0);
             return false;
         }
 
         script = js;
         return true;
+    }
+
+    /// <summary>
+    /// Windows 初始化和控制器恢复共用的注册流程。临时失败时在首次导航前重试一次。
+    /// </summary>
+    internal async Task RegisterScriptAsync(Func<string, Task> register, Func<bool> isCurrent)
+    {
+        for (var attempt = 0; ; attempt++)
+        {
+            if (!isCurrent())
+            {
+                throw new OperationCanceledException("WebView2 控制器已关闭或已被替换。");
+            }
+
+            if (!TryGetScript(out var script))
+            {
+                throw new InvalidOperationException(Status.FailureReason ?? "无法获取 WebView2 运行时脚本。");
+            }
+
+            try
+            {
+                await register(script).ConfigureAwait(true);
+            }
+            catch (Exception ex)
+            {
+                if (!isCurrent())
+                {
+                    throw new OperationCanceledException("注册期间 WebView2 控制器已失效。", ex);
+                }
+
+                RegistrationFailed(ex);
+                if (attempt != 0 || ex is OperationCanceledException)
+                {
+                    throw;
+                }
+                continue;
+            }
+
+            if (!isCurrent())
+            {
+                throw new OperationCanceledException("注册完成时 WebView2 控制器已失效。");
+            }
+            MarkRuntimeInjected();
+            return;
+        }
     }
 
     /// <summary>
@@ -129,6 +206,7 @@ public sealed class WindowRuntimeBootstrap
             return;
         }
 
+        Volatile.Write(ref _failureReason, null);
         Volatile.Write(ref _injected, 1);
         TryDispatchReady();
     }
@@ -148,6 +226,7 @@ public sealed class WindowRuntimeBootstrap
     /// </summary>
     public void ResetInjection()
     {
+        Volatile.Write(ref _failureReason, null);
         Volatile.Write(ref _scriptConsumed, 0);
         Volatile.Write(ref _injected, _runtimeInjectionRequired ? 0 : 1);
         Volatile.Write(ref _navigationCompleted, 0);
@@ -169,6 +248,7 @@ public sealed class WindowRuntimeBootstrap
             return;
         }
 
+        Volatile.Write(ref _failureReason, null);
         try
         {
             _dispatchReady(_windowId);

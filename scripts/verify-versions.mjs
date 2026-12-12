@@ -16,14 +16,17 @@ function readWailsNetVersion() {
 }
 
 const expected = readWailsNetVersion();
+if (process.env.GITHUB_REF_TYPE === "tag" && process.env.GITHUB_REF_NAME !== `v${expected}`) {
+  console.error(`发布标签 ${process.env.GITHUB_REF_NAME} 与项目版本 v${expected} 不一致`);
+  process.exit(1);
+}
 const packagesDir = path.join(root, "packages");
 const failures = [];
 let checked = 0;
 
-for (const dir of fs.readdirSync(packagesDir)) {
-  if (!dir.startsWith("wails-net-")) continue;
-  const pkgJson = path.join(packagesDir, dir, "package.json");
-  if (!fs.existsSync(pkgJson)) continue;
+for (const dir of fs.readdirSync(packagesDir, { withFileTypes: true })) {
+  if (!dir.isDirectory()) continue;
+  const pkgJson = path.join(packagesDir, dir.name, "package.json");
   const pkg = JSON.parse(fs.readFileSync(pkgJson, "utf8"));
   checked++;
   if (pkg.version !== expected) {
@@ -37,6 +40,7 @@ for (const dir of fs.readdirSync(packagesDir)) {
 }
 
 console.log(`检查 ${checked} 个前端包，期望版本 ${expected}`);
+if (!checked) throw new Error("没有找到可发布的前端包");
 if (failures.length) {
   console.error("版本不一致：\n" + failures.map(f => "  ✗ " + f).join("\n"));
   if (!process.argv.includes("--fix")) process.exit(1);

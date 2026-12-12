@@ -16,6 +16,15 @@ public class UpdaterPlugin : IPlugin
     /// <summary>插件名称</summary>
     public string Name => "updater";
 
+    /// <summary>对应 Wails v3 helper.go，宿主就绪后通知辅助进程完成本次更新。</summary>
+    public Task StartupAsync(CancellationToken cancellationToken = default)
+    {
+        // 仅通过 UsePlugin 接入时，DI 中的 UpdaterService 未必参与运行时服务启动。
+        HelperProcess.HandleHelperMode();
+        HelperProcess.ConfirmWhenStarted();
+        return Task.CompletedTask;
+    }
+
     /// <summary>
     /// 注册插件依赖的服务到 DI 容器。此插件无需注册额外服务。
     /// </summary>

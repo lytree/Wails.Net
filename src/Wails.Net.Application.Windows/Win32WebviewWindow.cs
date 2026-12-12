@@ -371,7 +371,15 @@ public sealed partial class Win32WebviewWindow : IWebviewWindowImpl, IDisposable
     /// 「WindowRuntimeReady 派发」的时序，替代原 <c>_runtimeInjected</c> 布尔标记。
     /// 派发语义为「导航完成 + 运行时注入完成」二者皆满足且仅一次。
     /// </summary>
-    private readonly WindowRuntimeBootstrap _runtimeBootstrap;
+    private WindowRuntimeBootstrap _runtimeBootstrap;
+
+    /// <inheritdoc />
+    public WindowRuntimeStatus? RuntimeStatus => Volatile.Read(ref _runtimeBootstrap).Status;
+
+    private WindowRuntimeBootstrap CreateRuntimeBootstrap() => new(
+        _id,
+        static wid => Application.Get()?.DispatchWindowEvent(wid, (uint)WindowEventType.WindowRuntimeReady),
+        static () => Application.Get()?.GenerateRuntimeJs(false));
 
     /// <summary>
     /// 原生 IPC 消息处理器（P0-C2）。
@@ -432,10 +440,7 @@ public sealed partial class Win32WebviewWindow : IWebviewWindowImpl, IDisposable
 
         // RH-IPC-02：Windows 走 WebView2 的 document-start 注入，
         // ready 事件由「注入完成 + NavigationCompleted」共同决定（与原行为一致）。
-        _runtimeBootstrap = new WindowRuntimeBootstrap(
-            id,
-            static wid => Application.Get()?.DispatchWindowEvent(wid, (uint)WindowEventType.WindowRuntimeReady),
-            static () => Application.Get()?.GenerateRuntimeJs(false));
+        _runtimeBootstrap = CreateRuntimeBootstrap();
 
         EnsureWindowClassRegistered();
         CreateNativeWindow();

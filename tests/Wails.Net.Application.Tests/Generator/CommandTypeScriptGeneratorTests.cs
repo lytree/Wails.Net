@@ -13,6 +13,33 @@ namespace Wails.Net.Application.Tests.Generator;
 public sealed class CommandTypeScriptGeneratorTests
 {
     [Test]
+    public async Task Generate_PluginCommands_GroupsByOwnerAndDisambiguatesNames()
+    {
+        var registry = new CommandRegistry { CurrentPluginScope = "file-system" };
+        registry.MapCommand("fs.read-file", () => "a");
+        registry.MapCommand("fs.readFile", () => "b");
+        var ts = new CommandTypeScriptGenerator().Generate(ManifestGenerator.GenerateCommandsManifest(registry));
+        await Assert.That(ts).Contains("['file-system']: {");
+        await Assert.That(ts).Contains("['fs.read-file']: fsReadFile,");
+        await Assert.That(ts).Contains("['fs.readFile']: fsReadFile2,");
+    }
+
+    [Test]
+    public async Task Generate_TypedAsyncPluginCommand_PreservesParametersResultAndPermissions()
+    {
+        var registry = new CommandRegistry { CurrentPluginScope = "reports" };
+        registry.MapCommandAsync("reports.count", (string filter) => Task.FromResult<int?>(filter.Length),
+            CommandSecurity.Require("reports:read"));
+        var manifest = ManifestGenerator.GenerateCommandsManifest(registry);
+        var entry = manifest.Commands.Single();
+        await Assert.That(entry.RequiredCapabilities).Contains("reports:read");
+        await Assert.That(entry.PluginName).IsEqualTo("reports");
+        await Assert.That(entry.ReturnType).IsEqualTo("number | null");
+        await Assert.That(new CommandTypeScriptGenerator().Generate(manifest))
+            .Contains("reportsCount(arg0: string): Promise<number | null>");
+    }
+
+    [Test]
     public async Task ToFunctionName_ConvertsDotName_ToCamelCaseIdentifier()
     {
         await Assert.That(CommandTypeScriptGenerator.ToFunctionName("fs.readFile")).IsEqualTo("fsReadFile");
@@ -35,7 +62,7 @@ public sealed class CommandTypeScriptGeneratorTests
         var ts = new CommandTypeScriptGenerator().Generate(manifest);
 
         // 断言：函数声明、参数类型、调用封装齐全
-        await Assert.That(ts).Contains("export function appGreet(): Promise<unknown>");
+        await Assert.That(ts).Contains("export function appGreet(): Promise<string>");
         await Assert.That(ts).Contains("export function fsReadFile(arg0: string): Promise<unknown>");
         await Assert.That(ts).Contains("export function windowSetSize(arg0: number, arg1: number): Promise<unknown>");
         await Assert.That(ts).Contains("wails.call('fs.readFile', [arg0])");

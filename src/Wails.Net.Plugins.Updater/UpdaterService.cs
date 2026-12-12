@@ -188,6 +188,7 @@ public class UpdaterService : IServiceStartup, IServiceShutdown
         // 检查是否以 helper 模式启动（更新安装完成后重启自身作为 helper 进程）。
         // HandleHelperMode 在非 helper 模式下立即返回；在 helper 模式下永不返回（调用 Environment.Exit）。
         HelperProcess.HandleHelperMode();
+        HelperProcess.ConfirmWhenStarted();
 
         if (_config.CurrentVersion is null || _config.CurrentVersion.Length == 0)
         {
@@ -428,15 +429,15 @@ public class UpdaterService : IServiceStartup, IServiceShutdown
     /// <returns>表示安装操作的异步任务。</returns>
     public async Task InstallUpdateAsync(string archivePath, UpdateManifest? manifest = null, CancellationToken cancellationToken = default)
     {
-        if (!File.Exists(archivePath))
-        {
-            throw new FileNotFoundException($"更新包不存在: {archivePath}", archivePath);
-        }
-
         EmitEvent(UpdateEvents.UpdaterEventInstallStarted, archivePath);
 
         try
         {
+            if (!File.Exists(archivePath))
+            {
+                throw new FileNotFoundException($"更新包不存在: {archivePath}", archivePath);
+            }
+
             // 下载后到安装前文件可能被替换；解压前再次核对清单长度与 SHA256。
             if (manifest is not null)
             {
@@ -466,7 +467,6 @@ public class UpdaterService : IServiceStartup, IServiceShutdown
 
                 if (!sigResult.IsValid)
                 {
-                    EmitEvent(UpdateEvents.UpdaterEventInstallError, $"签名验证失败: {sigResult.ErrorMessage}");
                     throw new SecurityException($"更新包签名验证失败: {sigResult.ErrorMessage}");
                 }
             }
@@ -477,21 +477,18 @@ public class UpdaterService : IServiceStartup, IServiceShutdown
 
             await UpdateExtractor.ExtractAsync(archivePath, extractDir, cancellationToken);
 
-            // 在解压目录中查找可执行或可安装文件
-            var installFile = FindInstallableFile(extractDir);
-            if (installFile is not null)
-            {
-                await UpdateExtractor.InstallUpdateAsync(installFile, cancellationToken);
-            }
-
-            EmitEvent(UpdateEvents.UpdaterEventInstallComplete, null);
-            EmitEvent(UpdateEvents.UpdaterEventUpdateApplied, null);
+            var kind = _config.PackageKind;
+            var installFile = FindInstallableFile(extractDir, kind);
+            await UpdateExtractor.InstallUpdateAsync(installFile, kind, cancellationToken);
         }
-        catch (Exception ex) when (ex is OperationCanceledException or IOException or NotSupportedException)
+        catch (Exception ex)
         {
             EmitEvent(UpdateEvents.UpdaterEventInstallError, ex.Message);
             throw;
         }
+
+        EmitEvent(UpdateEvents.UpdaterEventInstallComplete, null);
+        EmitEvent(UpdateEvents.UpdaterEventUpdateApplied, null);
     }
 
     /// <summary>
@@ -583,38 +580,26 @@ public class UpdaterService : IServiceStartup, IServiceShutdown
     }
 
     /// <summary>
-    /// 在解压目录中查找可执行或可安装文件。
-    /// 优先级：.exe / .msi（Windows）、.deb / .rpm / .AppImage（Linux）、其他可执行文件。
+    /// 安装目标必须唯一，避免依赖文件系统的枚举顺序。
     /// </summary>
     /// <param name="extractDirectory">解压目录。</param>
-    /// <returns>找到的可安装文件路径，未找到返回 null。</returns>
-    private static string? FindInstallableFile(string extractDirectory)
+    /// <param name="kind">宿主声明的安装方式。</param>
+    /// <returns>当前平台的安装文件路径。</returns>
+    internal static string FindInstallableFile(string extractDirectory, UpdatePackageKind kind)
     {
-        if (!Directory.Exists(extractDirectory))
+        var candidates = Directory.EnumerateFiles(extractDirectory, "*", SearchOption.AllDirectories)
+            .Where(path => kind == UpdatePackageKind.SingleExecutable || UpdateExtractor.IsInstaller(path)
+                || (kind == UpdatePackageKind.Auto && UpdateExtractor.IsSingleExecutable(path)))
+            .Take(2)
+            .ToArray();
+        return candidates.Length switch
         {
-            return null;
-        }
-
-        var allFiles = Directory.GetFiles(extractDirectory, "*", SearchOption.AllDirectories);
-
-        string[] priorityExtensions = OperatingSystem.IsWindows()
-            ? [".exe", ".msi"]
-            : OperatingSystem.IsLinux()
-                ? [".deb", ".rpm", ".appimage", ".AppImage"]
-                : [".exe", ".msi"];
-
-        foreach (var ext in priorityExtensions)
-        {
-            var match = allFiles.FirstOrDefault(f =>
-                Path.GetExtension(f).Equals(ext, StringComparison.OrdinalIgnoreCase));
-            if (match is not null)
-            {
-                return match;
-            }
-        }
-
-        // 回退：返回第一个文件
-        return allFiles.FirstOrDefault();
+            0 => throw new InvalidDataException("更新包中没有适用于当前平台的安装文件。"),
+            1 when kind == UpdatePackageKind.SingleExecutable && !UpdateExtractor.IsSingleExecutable(candidates[0])
+                => throw new InvalidDataException("更新包不包含受支持的单文件程序。"),
+            1 => candidates[0],
+            _ => throw new InvalidDataException("更新包包含多个安装目标，无法确定要安装的文件。")
+        };
     }
 
     /// <summary>

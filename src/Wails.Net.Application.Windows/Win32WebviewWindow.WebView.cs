@@ -51,13 +51,18 @@ public sealed partial class Win32WebviewWindow
             _environment = environment;
 
             var controller = await CreateControllerWithTimeoutAsync(environment, hwndPtr).ConfigureAwait(true);
-            AttachController(controller, recovering: false);
+            await AttachControllerAsync(controller, recovering: false).ConfigureAwait(true);
 
             _initTcs.TrySetResult(true);
         }
         catch (Exception ex)
         {
             _initTcs.TrySetException(ex);
+            if (ex is not OperationCanceledException)
+            {
+                _runtimeBootstrap.ReportFailure(ex.Message);
+            }
+            Application.Get()?.Logger?.LogError(ex, "WebView2 初始化失败，窗口 {WindowId}", _id);
         }
     }
 
@@ -126,13 +131,16 @@ public sealed partial class Win32WebviewWindow
     /// 是否为故障重建路径。为 true 时优先恢复最近一次导航的 URL，
     /// 以免重建后回到窗口初始内容、丢失用户当前位置。
     /// </param>
-    private void AttachController(CoreWebView2Controller controller, bool recovering)
+    private async Task AttachControllerAsync(CoreWebView2Controller controller, bool recovering)
     {
+        if (_closed)
+        {
+            controller.Close();
+            throw new OperationCanceledException("窗口已关闭，取消 WebView2 初始化。");
+        }
+
         _controller = controller;
         _webview = controller.CoreWebView2;
-
-        // 重建时新 WebView 需要重新注入运行时脚本，并重新派发一次 ready。
-        _runtimeBootstrap.ResetInjection();
 
         // 设置 WebView2 边界为窗口客户区大小。
         UpdateBounds();
@@ -173,10 +181,6 @@ public sealed partial class Win32WebviewWindow
         _webview.NavigationStarting += OnNavigationStarting;
         _webview.NewWindowRequested += OnNewWindowRequested;
 
-        // 注册 NavigationCompleted 事件，导航完成后注入拖拽区域等辅助脚本。
-        // 对应 Wails v3 Go 版本中的 NavigationCompleted 事件处理。
-        _webview.NavigationCompleted += OnNavigationCompleted;
-
         // P1-3-4：注入 console 拦截脚本，将前端 console 调用通过 postMessage 转发到后端。
         // WebView2 1.0.3240.44 未提供 CoreWebView2.ConsoleMessage 事件，
         // 这里通过 AddScriptToExecuteOnDocumentCreatedAsync 注入一段 JS 拦截脚本，
@@ -184,11 +188,15 @@ public sealed partial class Win32WebviewWindow
         // OnWebMessageReceived 中识别 __wails_console 消息类型并转发到 _consoleMessageHandler。
         InjectConsoleHookScript();
 
-        // 注入 Wails 运行时 JS（必须在导航之前！）
-        // 使用 AddScriptToExecuteOnDocumentCreatedAsync 注册的脚本会在页面脚本执行前运行，
-        // 确保 window.wails 在页面脚本中可用。
-        // 若放在导航之后，页面脚本已执行完，wails 会是 undefined。
-        InjectRuntimeJs();
+        // 首次导航必须等 document-start 注册完成，重建期间旧控制器的回调不能修改新状态。
+        var webview = _webview;
+        if (Application.Get() is not null)
+        {
+            await _runtimeBootstrap.RegisterScriptAsync(
+                webview.AddScriptToExecuteOnDocumentCreatedAsync,
+                () => !_closed && ReferenceEquals(_controller, controller)).ConfigureAwait(true);
+        }
+        webview.NavigationCompleted += OnNavigationCompleted;
 
         // P1-9：启用 CDP 逐请求取消（Fetch/Network），必须在执行初始导航之前完成，
         // 才能覆盖首次页面加载产生的自定义 scheme 请求。
@@ -302,7 +310,7 @@ public sealed partial class Win32WebviewWindow
     /// <param name="args">进程故障事件参数。</param>
     private void OnProcessFailed(object? sender, CoreWebView2ProcessFailedEventArgs args)
     {
-        if (_closed)
+        if (_closed || !ReferenceEquals(sender, _webview))
         {
             return;
         }
@@ -348,6 +356,7 @@ public sealed partial class Win32WebviewWindow
             }
             catch (Exception ex)
             {
+                _runtimeBootstrap.ReportFailure(ex.Message);
                 app.Logger?.LogError(ex, "WebView2 控制器重建失败：窗口 {WindowId}", _id);
             }
             finally
@@ -381,9 +390,11 @@ public sealed partial class Win32WebviewWindow
 
         _controller = null;
         _webview = null;
+        // 新控制器独占引导状态，旧脚本的延迟完成不能覆盖新控制器的结果。
+        Volatile.Write(ref _runtimeBootstrap, CreateRuntimeBootstrap());
 
         var controller = await CreateControllerWithTimeoutAsync(environment, (IntPtr)_hwnd).ConfigureAwait(true);
-        AttachController(controller, recovering: true);
+        await AttachControllerAsync(controller, recovering: true).ConfigureAwait(true);
 
         Application.Get()?.Logger?.LogInformation("WebView2 控制器已重建：窗口 {WindowId}", _id);
     }
@@ -1059,13 +1070,18 @@ public sealed partial class Win32WebviewWindow
     /// <param name="args">NavigationCompleted 事件参数。</param>
     private void OnNavigationCompleted(object? sender, CoreWebView2NavigationCompletedEventArgs args)
     {
-        if (!args.IsSuccess || _webview is null)
+        if (_webview is null || !ReferenceEquals(sender, _webview))
         {
             return;
         }
 
-        // 运行时 JS 已在 InitializeWebViewAsync 中通过 AddScriptToExecuteOnDocumentCreatedAsync
-        // 注入，无需在此重复注入。
+        if (!args.IsSuccess)
+        {
+            _runtimeBootstrap.ReportFailure($"WebView2 导航失败：{args.WebErrorStatus}");
+            Application.Get()?.Logger?.LogWarning("WebView2 导航失败，窗口 {WindowId}，状态 {Status}",
+                _id, args.WebErrorStatus);
+            return;
+        }
 
         // 无边框窗口注入 CSS 拖拽区域脚本，支持 --wails-draggable: drag（Wails v3 标准）。
         // 同时兼容 -webkit-app-region: drag（Tauri v2 / Electron）。
@@ -1082,53 +1098,6 @@ public sealed partial class Win32WebviewWindow
         // RH-IPC-02：派发条件（注入完成 + 导航完成）与去重由 WindowRuntimeBootstrap 统一裁决，
         // 此处只上报「导航完成」这一事实。
         _runtimeBootstrap.MarkNavigationCompleted();
-    }
-
-    /// <summary>
-    /// 注入 Wails 运行时 JavaScript 代码到 WebView2。
-    /// 对应 Wails v3 Go 版本中的 injectRuntimeJs 方法。
-    /// 通过 Application.GenerateRuntimeJs 生成运行时代码并执行。
-    /// 使用 AddScriptToExecuteOnDocumentCreatedAsync 注入，
-    /// 确保运行时在页面任何脚本执行前就绪（否则页面脚本访问 wails 时会得到 undefined）。
-    /// 仅注入一次，后续导航不重复注入。
-    /// </summary>
-    private void InjectRuntimeJs()
-    {
-        if (_webview is null)
-        {
-            return;
-        }
-
-        // RH-IPC-02：脚本生成与「只注册一次」由 WindowRuntimeBootstrap 统一处理。
-        if (!_runtimeBootstrap.TryGetScript(out var js))
-        {
-            return;
-        }
-
-        try
-        {
-            // AddScriptToExecuteOnDocumentCreatedAsync 会在每个新文档创建时、
-            // 页面脚本执行前注入 JS，确保 window.wails 在页面脚本中可用。
-            // ExecuteScriptAsync 只在调用时执行一次，页面已加载完，时机太晚。
-            _ = _webview.AddScriptToExecuteOnDocumentCreatedAsync(js)
-                .ContinueWith(
-                    static (task, state) =>
-                    {
-                        // 注册成功才算注入完成；失败时保持未注入，后续导航可重试。
-                        if (task.Status == TaskStatus.RanToCompletion)
-                        {
-                            ((WindowRuntimeBootstrap)state!).MarkRuntimeInjected();
-                        }
-                    },
-                    _runtimeBootstrap,
-                    CancellationToken.None,
-                    TaskContinuationOptions.ExecuteSynchronously,
-                    TaskScheduler.Default);
-        }
-        catch
-        {
-            // 运行时注入失败时忽略，不影响窗口正常使用
-        }
     }
 
     /// <summary>

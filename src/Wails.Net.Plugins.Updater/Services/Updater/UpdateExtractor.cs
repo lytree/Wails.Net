@@ -62,7 +62,7 @@ public static class UpdateExtractor
     /// <item>Linux .deb：使用 dpkg -i 安装。</item>
     /// <item>Linux .rpm：使用 rpm -i 安装。</item>
     /// <item>Linux .AppImage：chmod +x 后移动到 /usr/local/bin。</item>
-    /// <item>其他：直接文件替换，委托给 HelperProcess。</item>
+    /// <item>Unix 下与当前程序同名的独立可执行文件：委托给 HelperProcess。</item>
     /// </list>
     /// 对于直接文件替换，当前进程将退出并由 helper 进程接管。
     /// </summary>
@@ -70,13 +70,55 @@ public static class UpdateExtractor
     /// <param name="ct">取消令牌。</param>
     /// <returns>表示安装操作的异步任务。</returns>
     /// <exception cref="FileNotFoundException">更新文件不存在。</exception>
-    public static async Task InstallUpdateAsync(string extractedPath, CancellationToken ct)
+    public static Task InstallUpdateAsync(string extractedPath, CancellationToken ct)
+        => InstallUpdateAsync(extractedPath, UpdatePackageKind.Auto, ct);
+
+    internal static bool IsInstaller(string path)
+    {
+        var ext = Path.GetExtension(path).ToLowerInvariant();
+        return OperatingSystem.IsWindows() ? ext is ".msi" or ".exe"
+            : OperatingSystem.IsLinux() && ext is ".deb" or ".rpm" or ".appimage";
+    }
+
+    internal static bool IsSingleExecutable(string path) => OperatingSystem.IsWindows()
+        ? Path.GetExtension(path).Equals(".exe", StringComparison.OrdinalIgnoreCase)
+        : Path.GetFileName(path) == Path.GetFileName(Environment.ProcessPath);
+
+    /// <summary>按宿主配置安装更新，对应 Wails v3 的 extract.go 和 helper.go。</summary>
+    /// <param name="extractedPath">解压后的更新文件路径。</param>
+    /// <param name="kind">安装方式，单文件模式不执行安装程序参数。</param>
+    /// <param name="ct">取消令牌。</param>
+    public static async Task InstallUpdateAsync(string extractedPath, UpdatePackageKind kind, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
 
         if (!File.Exists(extractedPath))
         {
             throw new FileNotFoundException("更新文件不存在。", extractedPath);
+        }
+
+        if (!Enum.IsDefined(kind))
+        {
+            throw new ArgumentOutOfRangeException(nameof(kind));
+        }
+
+        if (new FileInfo(extractedPath).Length == 0)
+        {
+            throw new InvalidDataException("更新包中的安装文件为空。");
+        }
+
+        if (kind == UpdatePackageKind.SingleExecutable || !IsInstaller(extractedPath))
+        {
+            if (kind == UpdatePackageKind.Installer || !IsSingleExecutable(extractedPath))
+            {
+                throw new InvalidDataException("更新文件与指定的安装方式不匹配。");
+            }
+
+            var targetPath = Environment.ProcessPath
+                ?? throw new InvalidOperationException("无法确定当前进程可执行文件路径。");
+            EnsureSingleFileRelease(targetPath, extractedPath);
+            HelperProcess.RelaunchAsHelper(extractedPath, targetPath);
+            return;
         }
 
         var ext = Path.GetExtension(extractedPath).ToLowerInvariant();
@@ -111,12 +153,7 @@ public static class UpdateExtractor
             }
         }
 
-        // 非安装包格式仅支持单文件可执行更新。若发布目录还包含 DLL、wwwroot 等文件，
-        // 只替换主程序会得到新旧文件混用，必须在退出当前进程前明确拒绝。
-        var targetPath = Environment.ProcessPath
-            ?? throw new InvalidOperationException("无法确定当前进程可执行文件路径。");
-        EnsureSingleFileRelease(targetPath, extractedPath);
-        HelperProcess.RelaunchAsHelper(extractedPath, targetPath);
+        throw new NotSupportedException($"当前平台不支持安装 {ext} 文件。");
     }
 
     /// <summary>

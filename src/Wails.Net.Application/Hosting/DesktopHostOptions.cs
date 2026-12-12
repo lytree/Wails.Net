@@ -58,6 +58,9 @@ public class DesktopHostOptions
     /// </summary>
     public class AssetsOptions
     {
+        /// <summary>显式发布的文件别名与本地路径。相对路径以应用目录为基准，默认不发布任何文件。</summary>
+        public Dictionary<string, string> PublishedFiles { get; set; } = new(StringComparer.Ordinal);
+
         /// <summary>
         /// 静态资源根路径。设置为有效路径后，应用将自动创建 FileAssetServer
         /// 并通过 http://wails.localhost/ 提供资源服务。

@@ -1,6 +1,9 @@
+using System.IO.Compression;
 using System.Net;
 using System.Text;
 using TUnit.Core;
+using Wails.Net.Application.Events;
+using Wails.Net.Plugins.Updater.Services;
 using Wails.Net.Application.Options;
 using Wails.Net.Plugins.Updater;
 
@@ -160,31 +163,89 @@ public sealed class UpdaterServiceTests
     }
 
     [Test]
-    public async Task InstallUpdate_ExistingFile_DoesNotThrow()
+    [Arguments("empty")]
+    [Arguments("readme")]
+    [Arguments("ambiguous")]
+    [Arguments("corrupt")]
+    public async Task InstallUpdate_InvalidArchive_ReportsOnlyOneFailure(string scenario)
     {
-        // 安排：创建一个有效的（空）ZIP 文件，使解压不抛出异常
-        var filePath = Path.Combine(Path.GetTempPath(), $"update_test_{Guid.NewGuid():N}.zip");
+        var directory = Directory.CreateTempSubdirectory("updater-test-");
         try
         {
-            // ZIP 空文件的中央目录结尾记录（22 字节）
-            var emptyZip = new byte[]
+            var path = Path.Combine(directory.FullName, "update.zip");
+            using (var zip = ZipFile.Open(path, ZipArchiveMode.Create))
             {
-                0x50, 0x4B, 0x05, 0x06, 0x00, 0x00, 0x00, 0x00,
-                0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-                0x00, 0x00, 0x00, 0x00, 0x00, 0x00
-            };
-            await File.WriteAllBytesAsync(filePath, emptyZip);
-            var service = new UpdaterService();
+                if (scenario == "readme")
+                {
+                    zip.CreateEntry("README.md");
+                }
+                else if (scenario == "ambiguous")
+                {
+                    var name = OperatingSystem.IsWindows() ? "setup.exe" : Path.GetFileName(Environment.ProcessPath);
+                    zip.CreateEntry($"one/{name}");
+                    zip.CreateEntry($"two/{name}");
+                }
+            }
 
-            // 操作与断言
-            await Assert.That(() => service.InstallUpdate(filePath)).ThrowsNothing();
+            if (scenario == "corrupt")
+            {
+                await File.WriteAllTextAsync(path, "invalid zip");
+            }
+
+            var events = new EventProcessor();
+            var received = new List<string>();
+            events.On("wails:updater:*", evt => received.Add(evt.Name));
+            var service = new UpdaterService { DownloadDirectory = directory.FullName };
+            service.SetEventProcessor(events);
+
+            await Assert.That(() => service.InstallUpdate(path)).ThrowsExactly<InvalidDataException>();
+            await Assert.That(received.Count).IsEqualTo(2);
+            await Assert.That(received[0]).IsEqualTo(UpdateEvents.UpdaterEventInstallStarted);
+            await Assert.That(received[1]).IsEqualTo(UpdateEvents.UpdaterEventInstallError);
         }
         finally
         {
-            if (File.Exists(filePath))
-            {
-                File.Delete(filePath);
-            }
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Test]
+    public async Task FindInstallableFile_SingleExecutable_RequiresExactlyOneFile()
+    {
+        var directory = Directory.CreateTempSubdirectory("updater-test-");
+        try
+        {
+            var name = OperatingSystem.IsWindows() ? "release.exe" : Path.GetFileName(Environment.ProcessPath!);
+            var path = Path.Combine(directory.FullName, name);
+            await File.WriteAllTextAsync(path, "payload");
+            var candidate = UpdaterService.FindInstallableFile(directory.FullName, UpdatePackageKind.SingleExecutable);
+            await Assert.That(candidate).IsEqualTo(path);
+
+            var assets = directory.CreateSubdirectory("assets");
+            await File.WriteAllTextAsync(Path.Combine(assets.FullName, "README.md"), "extra");
+            await Assert.That(() => UpdaterService.FindInstallableFile(directory.FullName, UpdatePackageKind.SingleExecutable))
+                .ThrowsExactly<InvalidDataException>();
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Test]
+    public async Task InstallUpdateAsync_IncompatiblePackageKind_RejectsBeforeLaunch()
+    {
+        var directory = Directory.CreateTempSubdirectory("updater-test-");
+        try
+        {
+            var path = Path.Combine(directory.FullName, "setup.msi");
+            await File.WriteAllTextAsync(path, "fixture");
+            await Assert.That(() => UpdateExtractor.InstallUpdateAsync(path, UpdatePackageKind.SingleExecutable, CancellationToken.None))
+                .ThrowsExactly<InvalidDataException>();
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
         }
     }
 

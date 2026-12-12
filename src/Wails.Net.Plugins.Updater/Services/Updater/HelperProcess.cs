@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using WailsApplication = Wails.Net.Application.Application;
 
 namespace Wails.Net.Plugins.Updater.Services;
 
@@ -33,6 +34,9 @@ public static class HelperProcess
     /// </summary>
     private const string EnvHelperPid = "WAILS_UPDATER_PID";
 
+    private const string EnvHelperCopyId = "WAILS_UPDATER_COPY_ID";
+    private const string EnvStartupId = "WAILS_UPDATER_STARTUP_ID";
+
     /// <summary>
     /// 文件替换最大重试次数。
     /// </summary>
@@ -58,6 +62,12 @@ public static class HelperProcess
     {
         if (Environment.GetEnvironmentVariable(EnvHelperMode) != "1")
         {
+            if (OperatingSystem.IsWindows() && Environment.ProcessPath is { } path
+                && Guid.TryParseExact(Environment.GetEnvironmentVariable(EnvHelperCopyId), "N", out var id))
+            {
+                Environment.SetEnvironmentVariable(EnvHelperCopyId, null);
+                _ = CleanupHelperCopyAsync(GetHelperPath(path, id));
+            }
             return;
         }
 
@@ -109,11 +119,18 @@ public static class HelperProcess
 
         if (installResult != SingleFileUpdateInstallResult.Success)
         {
+            if (installResult == SingleFileUpdateInstallResult.ReplacedFailedAndRestored)
+            {
+                TryLaunch(target);
+            }
             Environment.Exit(installResult == SingleFileUpdateInstallResult.FailedWithoutRestore ? 14 : 13);
         }
 
-        // Linux 上恢复可执行权限
+        // Unix 上恢复可执行权限
         SetExecutablePermissions(target);
+        var startupId = Guid.NewGuid();
+        var confirmation = GetConfirmationPath(target, startupId);
+        Process launched;
 
         // 重启应用（helper 环境变量已在备份前清除，见上，避免重启的进程再次进入 helper 模式）
         try
@@ -124,16 +141,50 @@ public static class HelperProcess
                 UseShellExecute = false,
                 CreateNoWindow = true
             };
-            Process.Start(psi);
+            psi.Environment[EnvStartupId] = startupId.ToString("N");
+            launched = Process.Start(psi)
+                ?? throw new InvalidOperationException("无法重启更新后的应用。");
         }
         catch (Exception)
         {
             // 新文件无法启动时恢复原可执行文件；保留备份供恢复失败时人工处理。
-            SingleFileUpdateInstaller.RestoreAfterFailedLaunch(target);
+            if (SingleFileUpdateInstaller.RestoreAfterFailedLaunch(target))
+            {
+                TryLaunch(target);
+            }
             Environment.Exit(15);
+            return;
         }
 
-        // 进程已成功启动，清理本次更新备份。
+        StartupResult startup;
+        using (launched)
+        {
+            var clock = Stopwatch.StartNew();
+            startup = WaitForStartup(() => File.Exists(confirmation),
+                () => launched.WaitForExit(100), () => clock.Elapsed >= ParentExitTimeout);
+        }
+        if (startup == StartupResult.Exited)
+        {
+            if (SingleFileUpdateInstaller.RestoreAfterFailedLaunch(target))
+            {
+                TryLaunch(target);
+            }
+            Environment.Exit(15);
+        }
+        if (startup == StartupResult.TimedOut)
+        {
+            // 慢启动时保留备份，不强制关闭仍在运行的应用。
+            Environment.Exit(16);
+        }
+
+        try
+        {
+            File.Delete(confirmation);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Debug.WriteLine($"更新确认文件清理失败：{ex.Message}");
+        }
         SingleFileUpdateInstaller.CleanupBackup(target);
 
         // 清理暂存目录
@@ -151,11 +202,6 @@ public static class HelperProcess
     /// <exception cref="InvalidOperationException">无法确定当前进程路径。</exception>
     public static void RelaunchAsHelper(string archivePath, string targetPath)
     {
-        Environment.SetEnvironmentVariable(EnvHelperMode, "1");
-        Environment.SetEnvironmentVariable(EnvHelperArchive, archivePath);
-        Environment.SetEnvironmentVariable(EnvHelperTarget, targetPath);
-        Environment.SetEnvironmentVariable(EnvHelperPid, Environment.ProcessId.ToString());
-
         var exePath = Environment.ProcessPath
             ?? throw new InvalidOperationException("无法确定当前进程可执行文件路径。");
 
@@ -166,8 +212,105 @@ public static class HelperProcess
             CreateNoWindow = true
         };
 
-        Process.Start(psi);
+        // 仅让子进程继承 helper 标记，启动失败时当前应用仍可正常运行。
+        psi.Environment[EnvHelperMode] = "1";
+        psi.Environment[EnvHelperArchive] = Path.GetFullPath(archivePath);
+        psi.Environment[EnvHelperTarget] = Path.GetFullPath(targetPath);
+        psi.Environment[EnvHelperPid] = Environment.ProcessId.ToString();
+
+        // Windows 会锁定正在运行的映像。副本保留应用基目录，重启后由新进程清理。
+        if (OperatingSystem.IsWindows())
+        {
+            var id = Guid.NewGuid();
+            psi.FileName = GetHelperPath(exePath, id);
+            psi.Environment[EnvHelperCopyId] = id.ToString("N");
+            File.Copy(exePath, psi.FileName, overwrite: false);
+        }
+
+        try
+        {
+            using var helper = Process.Start(psi)
+                ?? throw new InvalidOperationException("无法启动更新辅助进程。");
+        }
+        catch
+        {
+            if (OperatingSystem.IsWindows())
+            {
+                _ = CleanupHelperCopyAsync(psi.FileName);
+            }
+            throw;
+        }
         Environment.Exit(0);
+    }
+
+    private static string GetHelperPath(string path, Guid id) => $"{path}.wails-helper-{id:N}.exe";
+
+    private static string GetConfirmationPath(string target, Guid id) => $"{target}.wails-started-{id:N}";
+
+    internal enum StartupResult { Confirmed, Exited, TimedOut }
+
+    internal static StartupResult WaitForStartup(Func<bool> confirmed, Func<bool> waitForExit, Func<bool> timedOut)
+    {
+        while (!confirmed())
+        {
+            var exited = waitForExit();
+            if (exited || timedOut())
+            {
+                // 最后一次等待期间可能已经写入确认文件，应优先采纳确认。
+                if (confirmed())
+                {
+                    return StartupResult.Confirmed;
+                }
+                return exited ? StartupResult.Exited : StartupResult.TimedOut;
+            }
+        }
+        return StartupResult.Confirmed;
+    }
+
+    internal static void ConfirmWhenStarted()
+    {
+        if (!Guid.TryParseExact(Environment.GetEnvironmentVariable(EnvStartupId), "N", out var id)
+            || Environment.ProcessPath is not { } target || WailsApplication.Get() is not { } app)
+        {
+            return;
+        }
+
+        Environment.SetEnvironmentVariable(EnvStartupId, null);
+        _ = ConfirmAsync(app, GetConfirmationPath(target, id));
+    }
+
+    private static async Task ConfirmAsync(WailsApplication app, string path)
+    {
+        try
+        {
+            if (await app.WaitUntilPlatformStartedAsync(ParentExitTimeout).ConfigureAwait(false))
+            {
+                using var marker = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.Delete);
+            }
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine($"更新启动确认失败，保留备份：{ex.Message}");
+        }
+    }
+
+    private static async Task CleanupHelperCopyAsync(string path)
+    {
+        // helper 最多等待新进程就绪 30 秒，副本清理需覆盖整个确认窗口。
+        var maxAttempts = (int)(ParentExitTimeout.TotalMilliseconds / RetryDelayMs) + MaxRetries;
+        for (var attempt = 0; attempt < maxAttempts; attempt++)
+        {
+            try
+            {
+                File.Delete(path);
+                return;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // 新进程启动时 helper 可能仍在清理备份。
+                await Task.Delay(RetryDelayMs).ConfigureAwait(false);
+            }
+        }
     }
 
     /// <summary>
@@ -244,12 +387,12 @@ public static class HelperProcess
     }
 
     /// <summary>
-    /// 在 Linux 上设置文件可执行权限（chmod +x）。
+    /// 在 Unix 上设置文件可执行权限（chmod +x）。
     /// </summary>
     /// <param name="path">文件路径。</param>
     private static void SetExecutablePermissions(string path)
     {
-        if (!OperatingSystem.IsLinux())
+        if (!OperatingSystem.IsLinux() && !OperatingSystem.IsMacOS())
         {
             return;
         }

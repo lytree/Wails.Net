@@ -318,6 +318,29 @@ public sealed class DesktopApplicationBuilder
             }
         }
 
+        var routes = application.AssetServer?.Routes ?? new Wails.Net.AssetServer.Routes.AssetRoutes();
+        var hasRoutes = false;
+        foreach (var plugin in _plugins)
+        {
+            if (plugin.FrontendAssets is not { } assets)
+            {
+                continue;
+            }
+
+            routes.MapPlugin(plugin.Name, assets.Version, assets.Files,
+                _commandRegistry.GetCommandNames().Where(name => _commandRegistry.Find(name)?.PluginName == plugin.Name));
+            hasRoutes = true;
+        }
+        foreach (var (alias, file) in desktopOpts.Assets.PublishedFiles)
+        {
+            routes.MapFile(alias, Path.GetFullPath(file, AppContext.BaseDirectory));
+            hasRoutes = true;
+        }
+        if (hasRoutes)
+        {
+            application.ConfigureAssetRoutes(routes);
+        }
+
         // P2-12：dev 模式资产反向代理 —— 配置了有效的 DevServerUrl 时创建并注入，
         // 使窗口资源请求转发到前端 dev server（vite），对齐 Wails v3 的 dev 代理。
         // 生产模式（未配置 DevServerUrl）不创建，行为与改造前一致。

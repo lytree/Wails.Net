@@ -35,6 +35,20 @@ public sealed class CommandRegistry
     /// </summary>
     public int Count => _commands.Count;
 
+    // 注册时保留泛型签名，生成清单时无需反射分析委托。
+    internal CommandRegistry RegisterResult<TResult>(
+        string name, CompiledCommandInvoker invoker, IReadOnlyList<Type>? parameterTypes = null,
+        CommandSecurity? security = null, string[]? requiredCapabilities = null)
+    {
+        _commands[name] = new CommandEntry(name, null, invoker,
+            security?.RequiredCapabilities ?? requiredCapabilities ?? [],
+            parameterTypes ?? [], security, CurrentPluginScope)
+        {
+            ResultType = typeof(TResult)
+        };
+        return this;
+    }
+
     /// <summary>
     /// 注册命令。
     /// </summary>
@@ -203,6 +217,8 @@ public sealed class CommandRegistry
         CommandSecurity? Security = null,
         string? PluginName = null)
     {
+        internal Type? ResultType { get; init; }
+
         /// <summary>
         /// 业务参数类型列表；<see cref="ParameterTypes"/> 为 null 时返回空列表。
         /// </summary>

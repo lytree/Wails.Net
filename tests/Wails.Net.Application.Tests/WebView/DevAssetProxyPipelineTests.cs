@@ -42,6 +42,25 @@ public sealed class DevAssetProxyPipelineTests
     };
 
     [Test]
+    [Arguments("/__wails_plugins/reports/missing", 404)]
+    [Arguments("/__wails_assets/missing", 403)]
+    public async Task HandleAsync_UnmappedReservedPath_SkipsDevProxyAndSpaFallback(string path, int status)
+    {
+        var app = new Application(new ApplicationOptions());
+        var handler = new StubHandler("PROXIED", "text/javascript");
+        app.DevAssetProxy = new DevAssetProxy(
+            new Uri("http://localhost:5173"), handler: handler, retryDelay: _ => TimeSpan.Zero);
+        var pipeline = new WebviewRequestPipeline(
+            (_, _, _, _) => Task.FromResult<object?>(null),
+            (key, _, _) => Task.FromResult<byte[]?>(key == "index.html" ? "SPA"u8.ToArray() : null));
+
+        var response = await pipeline.HandleAsync(GetRequest(path));
+
+        await Assert.That(response.StatusCode).IsEqualTo(status);
+        await Assert.That(handler.LastUri).IsNull();
+    }
+
+    [Test]
     public async Task HandleAsync_GetAsset_WithDevProxy_ReturnsProxiedResponseAndSkipsLocalHandler()
     {
         var app = new Application(new ApplicationOptions());

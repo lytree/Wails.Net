@@ -1,6 +1,7 @@
 using Microsoft.Extensions.Logging;
 using Wails.Net.Application.Bindings;
 using Wails.Net.Application.Events;
+using Wails.Net.AssetServer.Routes;
 
 namespace Wails.Net.Application.Webview;
 
@@ -184,7 +185,8 @@ public sealed class WebviewRequestPipeline
         // dev server（对应 Wails v3 internal/assetserver/build_dev.go 的 dev 代理）。
         // 仅对 GET 生效；转发结束后成功即返回上游响应，失败（重试耗尽）返回 null 时回退本地资源。
         var devProxy = Application.Get()?.DevAssetProxy;
-        if (devProxy is not null && string.Equals(request.Method, "GET", StringComparison.OrdinalIgnoreCase))
+        if (devProxy is not null && !AssetRoutes.IsReserved(path)
+            && string.Equals(request.Method, "GET", StringComparison.OrdinalIgnoreCase))
         {
             var proxied = await devProxy.TryGetAsync(request.Path, request.Query, cancellationToken).ConfigureAwait(false);
             if (proxied is not null)
@@ -198,6 +200,12 @@ public sealed class WebviewRequestPipeline
         {
             var mimeType = _mimeTypeResolver(path);
             return WebviewResponse.Ok(mimeType, content);
+        }
+
+        if (AssetRoutes.IsReserved(path))
+        {
+            return AssetRoutes.IsLocal(path)
+                ? WebviewResponse.Forbidden("资源未发布") : WebviewResponse.NotFound();
         }
 
         // SPA 路由回退：当资源不存在时，回退到 index.html。
@@ -251,6 +259,11 @@ public sealed class WebviewRequestPipeline
             ".jpg" or ".jpeg" => "image/jpeg",
             ".gif" => "image/gif",
             ".webp" => "image/webp",
+            ".mp4" => "video/mp4",
+            ".webm" => "video/webm",
+            ".mp3" => "audio/mpeg",
+            ".wav" => "audio/wav",
+            ".pdf" => "application/pdf",
             ".ico" => "image/x-icon",
             ".woff" => "font/woff",
             ".woff2" => "font/woff2",

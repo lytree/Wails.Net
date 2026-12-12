@@ -18,7 +18,16 @@ public sealed record CommandManifestEntry(
     string Name,
     IReadOnlyList<string> RequiredCapabilities,
     bool Anonymous,
-    IReadOnlyList<string> Parameters);
+    IReadOnlyList<string> Parameters)
+{
+    /// <summary>命令注册时的插件名称。应用直接注册的命令为空。</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? PluginName { get; init; }
+
+    /// <summary>可从命令泛型签名确定的 TypeScript 返回类型，旧清单缺省时使用 unknown。</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? ReturnType { get; init; }
+}
 
 /// <summary>
 /// 能力清单条目，记录单个 capability 声明的元数据。
@@ -128,11 +137,34 @@ public static class ManifestGenerator
                 var parameters = (entry?.EffectiveParameterTypes ?? [])
                     .Select((type, index) => $"{ToParameterName(index)}: {TypeToTypeScript(type)}")
                     .ToArray();
-                return new CommandManifestEntry(name, required, Anonymous: required.Count == 0, parameters);
+                return new CommandManifestEntry(name, required, Anonymous: required.Count == 0, parameters)
+                {
+                    PluginName = entry?.PluginName,
+                    ReturnType = ResolveResultType(entry?.ResultType)
+                };
             })
             .ToArray();
 
         return new CommandsManifest(ManifestVersion, DateTimeOffset.UtcNow, entries);
+    }
+
+    private static string? ResolveResultType(Type? type)
+    {
+        if (type is null)
+        {
+            return null;
+        }
+
+        var value = Nullable.GetUnderlyingType(type) ?? type;
+        // 自定义 DTO、字典和枚举的 JSON 形态取决于序列化选项，缺少契约时保留 unknown。
+        if (value.IsEnum || (!value.IsPrimitive && value != typeof(string) && value != typeof(decimal)
+            && value != typeof(Guid) && value != typeof(DateTime) && value != typeof(DateTimeOffset)
+            && value != typeof(TimeSpan)))
+        {
+            return null;
+        }
+        var mapped = TypeToTypeScript(value);
+        return mapped == "object" ? null : value == type ? mapped : $"{mapped} | null";
     }
 
     /// <summary>

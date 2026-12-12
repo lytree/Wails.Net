@@ -2,6 +2,17 @@ using System.Text.Json.Serialization;
 
 namespace Wails.Net.Plugins.Updater.Services;
 
+/// <summary>更新归档的安装方式，对应 Wails v3 updater 的安装包与 helper 替换路径。</summary>
+public enum UpdatePackageKind
+{
+    /// <summary>按平台扩展名识别安装包，Windows 的 .exe 默认按安装程序处理。</summary>
+    Auto,
+    /// <summary>仅接受当前平台的安装包。</summary>
+    Installer,
+    /// <summary>仅接受一个独立可执行文件，由 helper 替换当前程序。</summary>
+    SingleExecutable
+}
+
 /// <summary>
 /// HTTP 请求头，用于更新检查和下载请求。
 /// 对应 Wails v3 Go 版本 config.go 中 Config.Headers 的条目。
@@ -51,6 +62,9 @@ public sealed class UpdaterConfig
     /// 获取或设置一个值，指示下载完成后是否自动安装。
     /// </summary>
     public bool AutoInstall { get; set; }
+
+    /// <summary>指定更新包类型。Windows 单文件应用发布普通 .exe 时应显式选择 SingleExecutable。</summary>
+    public UpdatePackageKind PackageKind { get; set; }
 
     /// <summary>
     /// 获取或设置一个值，指示是否禁用下载校验和验证。

@@ -5,6 +5,7 @@ using System.Text;
 using Microsoft.Extensions.Logging;
 using Wails.Net.AssetServer.Middleware;
 using Wails.Net.AssetServer.Results;
+using Wails.Net.AssetServer.Routes;
 using Wails.Net.AssetServer.Security;
 
 namespace Wails.Net.AssetServer;
@@ -16,6 +17,9 @@ namespace Wails.Net.AssetServer;
 /// </summary>
 public class AssetServer
 {
+    /// <summary>插件资源和宿主显式发布的文件，对应 Wails v3 assetserver.go 的路由表。</summary>
+    public AssetRoutes Routes { get; set; } = new();
+
     /// <summary>
     /// 常用 HTTP 头部名称，与 Wails v3 Go 版本 <c>common.go</c> 一致。
     /// </summary>
@@ -691,6 +695,12 @@ public class AssetServer
 
             if (content is null || content.Length == 0)
             {
+                if (AssetRoutes.IsLocal(path))
+                {
+                    context.Response.StatusCode = 403;
+                    context.Response.Close();
+                    return;
+                }
                 ServeNotFound(context, path);
                 return;
             }
@@ -731,7 +741,7 @@ public class AssetServer
 
             // 计算 ETag（基于内容的 SHA-256 前 16 字符）
             var etag = ComputeETag(content);
-            var lastModified = GetLastModified(servedPath);
+            var lastModified = AssetRoutes.IsReserved(servedPath) ? null : GetLastModified(servedPath);
 
             // 生成 IAssetResult（回退资源不参与 Range 协商，避免把 Range 误用到 index.html）
             var result = CreateResult(content, mimeType, etag, lastModified, request, isFallback);
@@ -893,6 +903,11 @@ public class AssetServer
         string path,
         string? acceptHeader = null)
     {
+        if (AssetRoutes.IsReserved(path))
+        {
+            return (await _middlewareChain.ExecuteAsync(path, Routes.ReadAsync), path, false);
+        }
+
         var content = await ReadAssetThroughMiddlewareAsync(path);
         if (content is not null && content.Length > 0)
         {

@@ -25,6 +25,9 @@ using Wails.Net.Demo;
 using Wails.Net.Demo.Plugins;
 using Wails.Net.Demo.Services;
 
+// 在单实例检查和窗口创建前处理辅助进程，避免父进程仍持有实例锁。
+HelperProcess.HandleHelperMode();
+
 // 通过 DebugMode 统一判定当前模式（优先级：WAILS_DEBUG 环境变量 > --debug 参数 > .NET 环境变量）。
 // wails dev 会自动设置 WAILS_DEBUG=true；F5 调试由 launchSettings.json 的环境变量控制。
 var isDebugMode = DebugMode.IsEnabled(args);

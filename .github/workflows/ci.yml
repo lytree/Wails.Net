@@ -1,12 +1,11 @@
 # ============================================================================
 # Wails.Net GitHub Actions CI/CD 配置
 # ----------------------------------------------------------------------------
-# 流水线 Jobs：build → test → pack → dist → publish
-#   其中 test 分两路：test-frontend（pnpm 工作区，ubuntu）与各 .NET 测试作业（test-application / test-windows / test-macos / test-linux / test-android）
+# 标签发布时 release-check 等待构建和全部测试。版本一致后打包，SDK 消费者构建通过后发布。
 #
 # 运行环境：
 #   - windows-latest：构建全部项目、Windows 测试、打包、Windows/Android 自包含构建
-#   - ubuntu-latest：前端 pnpm 工作区构建与单元测试；Linux 平台测试（需 GTK4 原生库，允许失败）
+#   - ubuntu-latest：前端 pnpm 工作区、Linux 平台测试、Android 模拟器端到端验证
 #   - macos-latest：macOS 自包含构建（net10.0-macos 只能在 macOS 上编译，产出 .app/.zip/.dmg）
 #
 # 触发条件：
@@ -33,9 +32,9 @@
 # 多 RID 自包含构建：
 #   - dist 阶段调用 cake.cs（Cake 构建脚本），通过 --rid all 一键构建该平台全部架构
 #   - Windows: win-x64, win-x86, win-arm64（主构建，必须成功）
-#   - Linux:   linux-x64, linux-arm64（交叉编译，允许失败）
+#   - Linux:   linux-x64, linux-arm64
 #   - macOS:   osx-arm64, osx-x64（需 macos 工作负载，产出 .app + .zip + .dmg）
-#   - Android: android-arm64, android-x64, android-arm（需 Android SDK，允许失败）
+#   - Android: android-arm64, android-x64, android-arm（需 Android SDK）
 # ============================================================================
 
 name: CI
@@ -161,6 +160,9 @@ jobs:
 
       - name: 构建解决方案
         run: dotnet build ${{ env.SOLUTION }} -c Release --no-restore -p:SkipFrontendBuild=true -p:WailsNetVersion=${{ env.WAILS_NET_VERSION }}
+
+      - name: 汇总平台能力声明
+        run: dotnet fsi scripts/platform-matrix.fsx
 
       - name: 上传构建产物
         uses: actions/upload-artifact@v7
@@ -628,13 +630,36 @@ jobs:
             examples/Wails.Net.Demo.Android/bin/Release/**/*.apk
           retention-days: 7
 
+  release-check:
+    name: 发布前检查
+    runs-on: ubuntu-latest
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs:
+      - build
+      - test-frontend
+      - test-application
+      - test-managed
+      - test-windows
+      - test-macos
+      - test-macos-native
+      - test-linux
+      - test-android
+      - test-android-e2e
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - name: 校验发布标签、项目版本和前端包版本
+        run: node scripts/verify-versions.mjs
+
   # ============================================================================
   # Job 3：打包 NuGet 包（仅 tag 触发；非 tag 提交不打包，否则会产出无法追溯的版本）
   # ============================================================================
   pack:
     name: 打包 NuGet
     runs-on: windows-latest
-    needs: [build, gitversion]
+    needs: [build, gitversion, release-check]
     if: startsWith(github.ref, 'refs/tags/v')
     env:
       WAILS_NET_VERSION: ${{ needs.gitversion.outputs.semVer }}
@@ -801,6 +826,49 @@ jobs:
           & "$toolPath/wails-net.exe" --version
           if ($LASTEXITCODE -ne 0) { Write-Host "wails-net --version 执行失败"; exit 1 }
           Write-Host "CLI tool 冒烟测试通过：wails-net 可安装可执行"
+
+      - name: 使用本次打包的 SDK 构建独立 Windows 应用
+        shell: pwsh
+        env:
+          IPC_BUDGET_US: ${{ vars.IPC_BUDGET_US }}
+          IPC_ALLOC_BUDGET_BYTES: ${{ vars.IPC_ALLOC_BUDGET_BYTES }}
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP 'sdk-consumer'
+          $feed = (Resolve-Path $env:PACKAGE_OUTPUT).Path
+          New-Item -ItemType Directory -Path $root -Force | Out-Null
+          @"
+          <configuration>
+            <packageSources>
+              <clear />
+              <add key="local" value="$feed" />
+              <add key="nuget" value="https://api.nuget.org/v3/index.json" />
+            </packageSources>
+            <packageSourceMapping>
+              <packageSource key="local"><package pattern="Wails.Net.*" /></packageSource>
+              <packageSource key="nuget"><package pattern="*" /></packageSource>
+            </packageSourceMapping>
+          </configuration>
+          "@ | Set-Content (Join-Path $root 'NuGet.Config')
+          @"
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup>
+              <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
+              <OutputType>Exe</OutputType>
+            </PropertyGroup>
+            <ItemGroup>
+              <PackageReference Include="Wails.Net.Sdk" Version="[$env:WAILS_NET_VERSION]" />
+            </ItemGroup>
+          </Project>
+          "@ | Set-Content (Join-Path $root 'Consumer.csproj')
+          Copy-Item tests/Wails.Net.Sdk.Consumer/Program.cs $root
+          $env:NUGET_PACKAGES = Join-Path $env:RUNNER_TEMP 'sdk-consumer-packages'
+          dotnet build $root -c Release -r win-x64
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (!(Test-Path "$root/bin/Release/net10.0-windows10.0.19041.0/win-x64/Wails.Net.Application.Windows.dll")) {
+            throw "SDK 未向 Windows 消费者提供平台程序集"
+          }
+          dotnet run --project $root -c Release -r win-x64 --no-build
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: 上传包产物
         uses: actions/upload-artifact@v7
@@ -1117,6 +1185,7 @@ jobs:
   #   41 个包已于 2026-11-17 首发，先在 npmjs.com 或 `pnpm trust:publisher` 绑定
   #   trusted publisher（org=lytree / repo=Wails.Net / workflow=ci.yml），CI 才能免 token 发布。
   publish-npm:
+    needs: pack
     name: 发布到 npmjs.org
     runs-on: ubuntu-latest
     if: startsWith(github.ref, 'refs/tags/v')
@@ -1144,9 +1213,6 @@ jobs:
         run: |
           npm install -g npm@^11.15.0
           npm --version
-
-      - name: 版本一致性校验（WailsNetVersion == 前端包版本）
-        run: node scripts/verify-versions.mjs
 
       - name: 安装依赖并构建全部前端包
         run: |
