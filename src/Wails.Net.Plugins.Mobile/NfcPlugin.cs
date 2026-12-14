@@ -54,15 +54,18 @@ public class NfcPlugin : IPlugin
 
         // 读取 NFC 标签
         commands.MapCommand("nfc.read",
-            (Func<ICommandContext, Task<string>>)(ctx => ResolveNfc(ctx).ReadAsync()), CommandSecurity.Require("mobile:allow-default"));
+            (Func<ICommandContext, Task<string>>)(ctx => ResolveNfc(ctx).ReadAsync()),
+            CommandSecurity.RequireAny("nfc:allow-read", "mobile:allow-default"));
 
         // 写入 NFC 标签
         commands.MapCommand("nfc.write",
-            (Func<ICommandContext, NfcWriteOptions, Task>)((ctx, opts) => ResolveNfc(ctx).WriteAsync(opts.Data)), CommandSecurity.Require("mobile:allow-default"));
+            (Func<ICommandContext, NfcWriteOptions, Task>)((ctx, opts) => ResolveNfc(ctx).WriteAsync(opts.Data)),
+            CommandSecurity.RequireAny("nfc:allow-write", "mobile:allow-default"));
 
         // 取消 NFC 操作
         commands.MapCommand("nfc.cancel",
-            (Action<ICommandContext>)(ctx => ResolveNfc(ctx).Cancel()), CommandSecurity.Require("mobile:allow-default"));
+            (Action<ICommandContext>)(ctx => ResolveNfc(ctx).Cancel()),
+            CommandSecurity.RequireAny("nfc:allow-cancel", "mobile:allow-default"));
     }
 
     /// <summary>

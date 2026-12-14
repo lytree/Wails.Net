@@ -39,6 +39,10 @@ public class CameraPlugin : IPlugin
     {
         ArgumentNullException.ThrowIfNull(context);
 
+        context.Permissions.RegisterPermissionSet("mobile:default", "mobile 默认权限集",
+            "mobile:allow-default");
+        context.Permissions.DeclarePermission("mobile:allow-default", "允许调用 mobile 插件命令");
+
         context.Permissions.RegisterPermissionSet("camera:default", "相机默认权限集",
             "camera:allow-check-availability", "camera:allow-capture", "camera:allow-cancel");
         context.Permissions.DeclarePermission("camera:allow-check-availability", "允许检查相机可用性");
@@ -49,16 +53,19 @@ public class CameraPlugin : IPlugin
 
         // 检查相机可用性
         commands.MapCommand("camera.checkAvailability",
-            (Func<ICommandContext, string>)(ctx => ResolveCamera(ctx).CheckAvailability()), CommandSecurity.Require("mobile:allow-default"));
+            (Func<ICommandContext, string>)(ctx => ResolveCamera(ctx).CheckAvailability()),
+            CommandSecurity.RequireAny("camera:allow-check-availability", "mobile:allow-default"));
 
         // 启动拍照，返回 JPEG 字节数据（CancellationToken 由 ICommandContext 提供，不作为 JSON 参数暴露给前端）
         commands.MapCommand("camera.capture",
             (Func<ICommandContext, Task<CameraCaptureResult>>)(ctx =>
-                CaptureAsync(ctx, ctx.CancellationToken)), CommandSecurity.Require("mobile:allow-default"));
+                CaptureAsync(ctx, ctx.CancellationToken)),
+            CommandSecurity.RequireAny("camera:allow-capture", "mobile:allow-default"));
 
         // 取消正在进行的拍照
         commands.MapCommand("camera.cancel",
-            (Action<ICommandContext>)(ctx => ResolveCamera(ctx).Cancel()), CommandSecurity.Require("mobile:allow-default"));
+            (Action<ICommandContext>)(ctx => ResolveCamera(ctx).Cancel()),
+            CommandSecurity.RequireAny("camera:allow-cancel", "mobile:allow-default"));
     }
 
     /// <summary>

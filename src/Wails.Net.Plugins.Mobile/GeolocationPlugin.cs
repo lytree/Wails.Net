@@ -54,13 +54,15 @@ public class GeolocationPlugin : IPlugin
 
         // 检查地理定位可用性
         commands.MapCommand("geolocation.checkAvailability",
-            (Func<ICommandContext, string>)(ctx => ResolveGeolocation(ctx).CheckAvailability()), CommandSecurity.Require("mobile:allow-default"));
+            (Func<ICommandContext, string>)(ctx => ResolveGeolocation(ctx).CheckAvailability()),
+            CommandSecurity.RequireAny("geolocation:allow-check-availability", "mobile:allow-default"));
 
         // 获取当前位置（单次定位）
         // CancellationToken 由 ICommandContext 提供，不作为 JSON 业务参数暴露给前端（遵循 AGENTS.md §3.4.6）
         commands.MapCommand("geolocation.getCurrentPosition",
             (Func<ICommandContext, GeolocationOptions?, Task<GeolocationPosition?>>)((ctx, opts) =>
-                ResolveGeolocation(ctx).GetCurrentPositionAsync(opts ?? new GeolocationOptions(), ctx.CancellationToken)), CommandSecurity.Require("mobile:allow-default"));
+                ResolveGeolocation(ctx).GetCurrentPositionAsync(opts ?? new GeolocationOptions(), ctx.CancellationToken)),
+            CommandSecurity.RequireAny("geolocation:allow-get-position", "mobile:allow-default"));
 
         // 开始持续监听位置变化
         commands.MapCommand("geolocation.watchPosition",
@@ -71,12 +73,14 @@ public class GeolocationPlugin : IPlugin
                 var watchId = await impl.WatchPositionAsync(opts ?? new GeolocationOptions(),
                     position => OnPositionUpdate(ctx, position), ctx.CancellationToken);
                 return new WatchPositionResult { WatchId = watchId };
-            }), CommandSecurity.Require("mobile:allow-default"));
+            }),
+            CommandSecurity.RequireAny("geolocation:allow-watch-position", "mobile:allow-default"));
 
         // 取消位置监听
         commands.MapCommand("geolocation.clearWatch",
             (Action<ICommandContext, WatchPositionResult>)((ctx, result) =>
-                ResolveGeolocation(ctx).ClearWatch(result.WatchId)), CommandSecurity.Require("mobile:allow-default"));
+                ResolveGeolocation(ctx).ClearWatch(result.WatchId)),
+            CommandSecurity.RequireAny("geolocation:allow-watch-position", "mobile:allow-default"));
     }
 
     /// <summary>

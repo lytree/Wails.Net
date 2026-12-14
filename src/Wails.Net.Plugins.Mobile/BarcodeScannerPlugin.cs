@@ -53,11 +53,13 @@ public class BarcodeScannerPlugin : IPlugin
 
         // 启动扫描，返回扫描结果
         commands.MapCommand("barcode-scanner.scan",
-            (Func<ICommandContext, Task<string>>)(ctx => ResolveScanner(ctx).ScanAsync()), CommandSecurity.Require("mobile:allow-default"));
+            (Func<ICommandContext, Task<string>>)(ctx => ResolveScanner(ctx).ScanAsync()),
+            CommandSecurity.RequireAny("barcode-scanner:allow-scan", "mobile:allow-default"));
 
         // 取消扫描
         commands.MapCommand("barcode-scanner.cancel",
-            (Action<ICommandContext>)(ctx => ResolveScanner(ctx).Cancel()), CommandSecurity.Require("mobile:allow-default"));
+            (Action<ICommandContext>)(ctx => ResolveScanner(ctx).Cancel()),
+            CommandSecurity.RequireAny("barcode-scanner:allow-cancel", "mobile:allow-default"));
     }
 
     /// <summary>

@@ -23,6 +23,18 @@ public class StorePlugin : IPlugin
     /// </summary>
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, Action<string, string?>> _watchers = new();
 
+    /// <summary>读取/订阅：细粒度 get 或旧版 allow-default。</summary>
+    private static readonly CommandSecurity StoreReadSecurity =
+        CommandSecurity.RequireAny("store:allow-get", "store:allow-default");
+
+    /// <summary>写入：细粒度 set 或旧版 allow-default。</summary>
+    private static readonly CommandSecurity StoreWriteSecurity =
+        CommandSecurity.RequireAny("store:allow-set", "store:allow-default");
+
+    /// <summary>删除/清空：细粒度 delete 或旧版 allow-default。</summary>
+    private static readonly CommandSecurity StoreDeleteSecurity =
+        CommandSecurity.RequireAny("store:allow-delete", "store:allow-default");
+
     /// <summary>插件名称</summary>
     public string Name => "store";
 
@@ -43,48 +55,44 @@ public class StorePlugin : IPlugin
     {
         ArgumentNullException.ThrowIfNull(context);
 
-        // R3-B 权限声明：所有 store 命令显式声明 capability。
-        context.Permissions.RegisterPermissionSet("store:default", "store 默认权限集",
-            "store:allow-default");
-        context.Permissions.DeclarePermission("store:allow-default", "允许调用 store 插件命令");
-
-        // 声明权限集
+        // default 保留 get/set/delete；旧版 allow-default 作为兼容候选，不再混入 default。
         context.Permissions.RegisterPermissionSet("store:default", "键值存储默认权限集",
             "store:allow-get", "store:allow-set", "store:allow-delete");
-        context.Permissions.DeclarePermission("store:allow-get", "允许读取键值存储");
+        context.Permissions.DeclarePermission("store:allow-default", "旧版 store 插件总括权限；新配置应使用 get/set/delete 分级授权");
+        context.Permissions.DeclarePermission("store:allow-get", "允许读取和订阅键值存储");
         context.Permissions.DeclarePermission("store:allow-set", "允许写入键值存储");
-        context.Permissions.DeclarePermission("store:allow-delete", "允许删除键值存储");
+        context.Permissions.DeclarePermission("store:allow-delete", "允许删除和清空键值存储");
 
         context.Commands.MapCommand("store.get", (Func<ICommandContext, string, string?>)((ctx, key) =>
         {
             var service = ctx.Services.GetService<KvStoreService>();
             return service?.Get(key);
-        }), CommandSecurity.Require("store:allow-default"));
+        }), StoreReadSecurity);
 
         context.Commands.MapCommand("store.set", (Action<ICommandContext, string, string>)((ctx, key, value) =>
         {
             var service = ctx.Services.GetService<KvStoreService>();
             service?.Set(key, value);
-        }), CommandSecurity.Require("store:allow-default"));
+        }), StoreWriteSecurity);
 
         context.Commands.MapCommand("store.delete", (Func<ICommandContext, string, bool>)((ctx, key) =>
         {
             var service = ctx.Services.GetService<KvStoreService>();
             return service?.Delete(key) ?? false;
-        }), CommandSecurity.Require("store:allow-default"));
+        }), StoreDeleteSecurity);
 
         // 检查键是否存在（与前端 wails.store.has API 一致）
         context.Commands.MapCommand("store.has", (Func<ICommandContext, string, bool>)((ctx, key) =>
         {
             var service = ctx.Services.GetService<KvStoreService>();
             return service?.Get(key) is not null;
-        }), CommandSecurity.Require("store:allow-default"));
+        }), StoreReadSecurity);
 
         context.Commands.MapCommand("store.keys", (Func<ICommandContext, string[]>)(ctx =>
         {
             var service = ctx.Services.GetService<KvStoreService>();
             return service?.Keys() ?? Array.Empty<string>();
-        }), CommandSecurity.Require("store:allow-default"));
+        }), StoreReadSecurity);
 
         context.Commands.MapCommand("store.clear", (Action<ICommandContext>)(ctx =>
         {
@@ -99,7 +107,7 @@ public class StorePlugin : IPlugin
             {
                 service.Delete(key);
             }
-        }), CommandSecurity.Require("store:allow-default"));
+        }), StoreDeleteSecurity);
 
         // 监听键变更：注册回调，当指定键变化时通过事件通知前端。
         // 对应 Tauri plugin-store 的 onKeyChange 功能。
@@ -133,7 +141,7 @@ public class StorePlugin : IPlugin
             };
             service.OnKeyChanged += handler;
             _watchers[key] = handler;
-        }), CommandSecurity.Require("store:allow-default"));
+        }), StoreReadSecurity);
 
         // 取消订阅：与 store.watch 配对。
         // 解绑 KvStoreService.OnKeyChanged 上的处理器并从全局注册表移除。
@@ -151,6 +159,6 @@ public class StorePlugin : IPlugin
                 service.OnKeyChanged -= handler;
             }
             // TryRemove 返回 false 表示无持有句柄（从未 watch 或已 unwatch），幂等不抛错。
-        }), CommandSecurity.Require("store:allow-default"));
+        }), StoreReadSecurity);
     }
 }

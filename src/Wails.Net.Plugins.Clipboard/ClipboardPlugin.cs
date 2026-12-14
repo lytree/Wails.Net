@@ -12,6 +12,14 @@ namespace Wails.Net.Plugins.Clipboard;
 /// </summary>
 public class ClipboardPlugin : IPlugin
 {
+    /// <summary>读取剪贴板：read 或旧版统一的 write 授权均可。</summary>
+    private static readonly CommandSecurity ClipboardReadSecurity =
+        CommandSecurity.RequireAny("clipboard:allow-read", "clipboard:allow-write");
+
+    /// <summary>写入或清空剪贴板。</summary>
+    private static readonly CommandSecurity ClipboardWriteSecurity =
+        CommandSecurity.Require("clipboard:allow-write");
+
     /// <summary>插件名称</summary>
     public string Name => "clipboard";
 
@@ -32,12 +40,7 @@ public class ClipboardPlugin : IPlugin
     {
         ArgumentNullException.ThrowIfNull(context);
 
-        // R3-B 权限声明：所有 clipboard 命令显式声明 capability。
-        context.Permissions.RegisterPermissionSet("clipboard:default", "clipboard 默认权限集",
-            "clipboard:allow-write");
-        context.Permissions.DeclarePermission("clipboard:allow-write", "允许调用 clipboard 插件命令");
-
-        // 声明权限集
+        // default 保留读写能力；重复的同名声明由 PermissionManager 合并去重。
         context.Permissions.RegisterPermissionSet("clipboard:default", "剪贴板默认权限集",
             "clipboard:allow-read", "clipboard:allow-write");
         context.Permissions.DeclarePermission("clipboard:allow-read", "允许读取剪贴板内容");
@@ -47,36 +50,36 @@ public class ClipboardPlugin : IPlugin
         {
             var app = ctx.Services.GetService<WailsApplication>();
             return app?.ClipboardManager?.GetText() ?? string.Empty;
-        }), CommandSecurity.Require("clipboard:allow-write"));
+        }), ClipboardReadSecurity);
 
         context.Commands.MapCommand("clipboard.setText", (Action<ICommandContext, string>)((ctx, text) =>
         {
             var app = ctx.Services.GetService<WailsApplication>();
             app?.ClipboardManager?.SetText(text);
-        }), CommandSecurity.Require("clipboard:allow-write"));
+        }), ClipboardWriteSecurity);
 
         context.Commands.MapCommand("clipboard.getHTML", (Func<ICommandContext, string>)(ctx =>
-            ctx.Services.GetService<WailsApplication>()?.ClipboardManager?.GetHTML() ?? string.Empty), CommandSecurity.Require("clipboard:allow-write"));
+            ctx.Services.GetService<WailsApplication>()?.ClipboardManager?.GetHTML() ?? string.Empty), ClipboardReadSecurity);
 
         context.Commands.MapCommand("clipboard.setHTML", (Action<ICommandContext, string, string>)((ctx, html, fallbackText) =>
         {
             var app = ctx.Services.GetService<WailsApplication>();
             app?.ClipboardManager?.SetHTML(html, fallbackText);
-        }), CommandSecurity.Require("clipboard:allow-write"));
+        }), ClipboardWriteSecurity);
 
         context.Commands.MapCommand("clipboard.getImage", (Func<ICommandContext, byte[]?>)(ctx =>
-            ctx.Services.GetService<WailsApplication>()?.ClipboardManager?.GetImage()), CommandSecurity.Require("clipboard:allow-write"));
+            ctx.Services.GetService<WailsApplication>()?.ClipboardManager?.GetImage()), ClipboardReadSecurity);
 
         context.Commands.MapCommand("clipboard.setImage", (Action<ICommandContext, byte[]>)((ctx, imageData) =>
         {
             var app = ctx.Services.GetService<WailsApplication>();
             app?.ClipboardManager?.SetImage(imageData);
-        }), CommandSecurity.Require("clipboard:allow-write"));
+        }), ClipboardWriteSecurity);
 
         context.Commands.MapCommand("clipboard.clear", (Action<ICommandContext>)(ctx =>
         {
             var app = ctx.Services.GetService<WailsApplication>();
             app?.ClipboardManager?.Clear();
-        }), CommandSecurity.Require("clipboard:allow-write"));
+        }), ClipboardWriteSecurity);
     }
 }

@@ -5,6 +5,7 @@ using TUnit.Assertions;
 using TUnit.Core;
 using Wails.Net.Application.Commands;
 using Wails.Net.Application.Plugins;
+using Wails.Net.Application.Security;
 
 namespace Wails.Net.Application.Tests.Security;
 
@@ -118,7 +119,9 @@ public sealed class PluginCommandSecurityPostureTests
                 continue;
             }
 
-            if (entry.RequiredCapabilities.Count > 0)
+            if (entry.RequiredCapabilities.Count > 0 ||
+                entry.Security?.RequiredCapabilities.Count > 0 ||
+                entry.Security?.AnyOfCapabilityGroups.Count > 0)
             {
                 continue;
             }
@@ -129,6 +132,252 @@ public sealed class PluginCommandSecurityPostureTests
         await Assert.That(undeclared)
             .IsEmpty()
             .Because($"以下内置命令未显式声明安全姿态（{commandNames.Count} 条命令中）：{string.Join(", ", undeclared)}");
+    }
+
+    /// <summary>
+    /// Window 默认集必须保持只读：查询命令通过，普通修改和高危命令不被默认授权。
+    /// 同时验证旧 create 总括授权仍可用于查询，避免已有 capability 因细化而失效。
+    /// </summary>
+    [Test]
+    public async Task WindowDefaultPermissionSet_AllowsOnlyReadCommands()
+    {
+        var (registry, manager) = ConfigurePlugin(new Wails.Net.Plugins.Window.WindowPlugin());
+        manager.Grant("window:default");
+
+        var readCommands = registry.GetCommandNames()
+            .Where(name => name.StartsWith("window.get", StringComparison.Ordinal) ||
+                           name.StartsWith("window.is", StringComparison.Ordinal))
+            .OrderBy(name => name, StringComparer.Ordinal)
+            .ToArray();
+        await Assert.That(readCommands.Length).IsGreaterThanOrEqualTo(10);
+
+        foreach (var name in readCommands)
+        {
+            await AssertCommandAllowed(registry, manager, name);
+        }
+
+        var readCommandSet = readCommands.ToHashSet(StringComparer.Ordinal);
+        var mutationCommands = registry.GetCommandNames()
+            .Where(name => name.StartsWith("window.", StringComparison.Ordinal) && !readCommandSet.Contains(name))
+            .OrderBy(name => name, StringComparer.Ordinal)
+            .ToArray();
+        await Assert.That(mutationCommands.Length).IsGreaterThan(readCommands.Length);
+        foreach (var name in mutationCommands)
+        {
+            await AssertCommandDenied(registry, manager, name);
+        }
+
+        var legacyManager = CreateStrictManager("window:allow-create");
+        foreach (var name in readCommands)
+        {
+            await AssertCommandAllowed(registry, legacyManager, name);
+        }
+    }
+
+    /// <summary>
+    /// capability JSON 中的 window:default 经加载器展开后，应真实覆盖只读命令权限。
+    /// 这是模板授权路径的回归测试，而不是直接调用 Grant("window:default")。
+    /// </summary>
+    [Test]
+    public async Task WindowCapabilityFile_DefaultSet_ExpandsToReadCommandPermissions()
+    {
+        var (registry, manager) = ConfigurePlugin(new Wails.Net.Plugins.Window.WindowPlugin());
+        var capability = new Capability
+        {
+            Identifier = "window-default-test",
+            Permissions = ["window:default"],
+        };
+
+        CapabilityFileLoader.RegisterToManager(manager, [capability]);
+
+        await AssertCommandAllowed(registry, manager, "window.getSize");
+        await AssertCommandAllowed(registry, manager, "window.getURL");
+        await AssertCommandDenied(registry, manager, "window.setTitle");
+    }
+
+    /// <summary>
+    /// Clipboard 默认集包含读写；单独 read 只能读取，不能写入。
+    /// </summary>
+    [Test]
+    public async Task ClipboardPermissions_SeparateReadAndWrite()
+    {
+        var (registry, manager) = ConfigurePlugin(new Wails.Net.Plugins.Clipboard.ClipboardPlugin());
+        manager.Grant("clipboard:default");
+        await AssertCommandAllowed(registry, manager, "clipboard.getText");
+        await AssertCommandAllowed(registry, manager, "clipboard.setText");
+
+        var readOnly = CreateStrictManager("clipboard:allow-read");
+        await AssertCommandAllowed(registry, readOnly, "clipboard.getText");
+        await AssertCommandAllowed(registry, readOnly, "clipboard.getHTML");
+        await AssertCommandDenied(registry, readOnly, "clipboard.setText");
+        await AssertCommandDenied(registry, readOnly, "clipboard.clear");
+
+        var legacyWrite = CreateStrictManager("clipboard:allow-write");
+        await AssertCommandAllowed(registry, legacyWrite, "clipboard.getText");
+    }
+
+    /// <summary>
+    /// Store 默认集覆盖 get/set/delete；单独 get 不允许写入或删除，旧 allow-default 仍兼容全部操作。
+    /// </summary>
+    [Test]
+    public async Task StorePermissions_DefaultAndLegacyGrantsCoverCommands()
+    {
+        var (registry, manager) = ConfigurePlugin(new Wails.Net.Plugins.Store.StorePlugin());
+        manager.Grant("store:default");
+        await AssertCommandAllowed(registry, manager, "store.get");
+        await AssertCommandAllowed(registry, manager, "store.set");
+        await AssertCommandAllowed(registry, manager, "store.delete");
+        await AssertCommandAllowed(registry, manager, "store.clear");
+
+        var readOnly = CreateStrictManager("store:allow-get");
+        await AssertCommandAllowed(registry, readOnly, "store.get");
+        await AssertCommandAllowed(registry, readOnly, "store.keys");
+        await AssertCommandDenied(registry, readOnly, "store.set");
+        await AssertCommandDenied(registry, readOnly, "store.delete");
+
+        var legacy = CreateStrictManager("store:allow-default");
+        await AssertCommandAllowed(registry, legacy, "store.get");
+        await AssertCommandAllowed(registry, legacy, "store.set");
+        await AssertCommandAllowed(registry, legacy, "store.delete");
+    }
+
+    /// <summary>
+    /// 每个移动子插件的 default 权限集必须覆盖自己的全部命令；
+    /// 授权一个子插件不能因为共享 mobile 门禁而开放其他子插件。
+    /// </summary>
+    [Test]
+    public async Task MobilePluginDefaultPermissionSets_AreScopedToOwnCommands()
+    {
+        IPlugin[] plugins =
+        [
+            new Wails.Net.Plugins.Mobile.BarcodeScannerPlugin(),
+            new Wails.Net.Plugins.Mobile.BiometricPlugin(),
+            new Wails.Net.Plugins.Mobile.CameraPlugin(),
+            new Wails.Net.Plugins.Mobile.GeolocationPlugin(),
+            new Wails.Net.Plugins.Mobile.HapticsPlugin(),
+            new Wails.Net.Plugins.Mobile.NfcPlugin(),
+            new Wails.Net.Plugins.Mobile.PermissionsPlugin(),
+        ];
+        var cases = new (string DefaultSet, string[] Commands, string OtherCommand)[]
+        {
+            ("barcode-scanner:default", ["barcode-scanner.scan", "barcode-scanner.cancel"], "camera.capture"),
+            ("biometric:default", ["biometric.checkAvailability", "biometric.authenticate"], "camera.capture"),
+            ("camera:default", ["camera.checkAvailability", "camera.capture", "camera.cancel"], "nfc.read"),
+            ("geolocation:default", ["geolocation.checkAvailability", "geolocation.getCurrentPosition", "geolocation.watchPosition", "geolocation.clearWatch"], "camera.capture"),
+            ("haptics:default", ["haptics.vibrate", "haptics.cancel", "haptics.notification"], "nfc.read"),
+            ("nfc:default", ["nfc.read", "nfc.write", "nfc.cancel"], "camera.capture"),
+            ("permissions:default", ["permissions.check", "permissions.request"], "camera.capture"),
+        };
+
+        foreach (var item in cases)
+        {
+            var (registry, manager) = ConfigurePlugins(plugins);
+            manager.Grant(item.DefaultSet);
+
+            foreach (var command in item.Commands)
+            {
+                await AssertCommandAllowed(registry, manager, command);
+            }
+
+            await AssertCommandDenied(registry, manager, item.OtherCommand);
+        }
+    }
+
+    /// <summary>
+    /// 旧 mobile:allow-default 仍是显式的跨子插件总授权，兼容已有 capability。
+    /// </summary>
+    [Test]
+    public async Task MobileLegacyGate_AllowsSubpluginCommands()
+    {
+        var (registry, manager) = ConfigurePlugin(new Wails.Net.Plugins.Mobile.CameraPlugin());
+        var (geolocationRegistry, _) = ConfigurePlugin(new Wails.Net.Plugins.Mobile.GeolocationPlugin());
+        manager.Grant("mobile:allow-default");
+
+        await AssertCommandAllowed(registry, manager, "camera.capture");
+        await Assert.That(geolocationRegistry.Find("geolocation.getCurrentPosition")).IsNotNull();
+    }
+
+    private static (CommandRegistry Registry, PermissionManager Permissions) ConfigurePlugin(IPlugin plugin)
+        => ConfigurePlugins([plugin]);
+
+    private static (CommandRegistry Registry, PermissionManager Permissions) ConfigurePlugins(IEnumerable<IPlugin> plugins)
+    {
+        var registry = new CommandRegistry();
+        var services = new ServiceCollection();
+        var manager = CreateStrictManager();
+        var context = new PluginContext(
+            services,
+            registry,
+            new ConfigurationBuilder().Build(),
+            NullLoggerFactory.Instance,
+            manager);
+        foreach (var plugin in plugins)
+        {
+            plugin.ConfigureServices(services);
+            plugin.Configure(context);
+        }
+
+        return (registry, manager);
+    }
+
+    private static PermissionManager CreateStrictManager(params string[] permissions)
+    {
+        var options = Microsoft.Extensions.Options.Options.Create(new PermissionOptions
+        {
+            Mode = PermissionMode.Strict,
+            Enabled = true,
+            DenyByDefault = true,
+            Permissions = permissions.ToList(),
+        });
+        return new PermissionManager(options, NullLogger<PermissionManager>.Instance);
+    }
+
+    private static async Task AssertCommandAllowed(
+        CommandRegistry registry,
+        PermissionManager manager,
+        string commandName)
+    {
+        var entry = registry.Find(commandName);
+        await Assert.That(entry).IsNotNull();
+        var security = entry!.Security;
+        await Assert.That(security).IsNotNull();
+
+        foreach (var permission in entry.RequiredCapabilities
+                     .Concat(security!.RequiredCapabilities)
+                     .Distinct(StringComparer.Ordinal))
+        {
+            await Assert.That(manager.IsGranted(permission))
+                .IsTrue()
+                .Because($"命令 {commandName} 需要 {permission}");
+        }
+
+        foreach (var group in security.AnyOfCapabilityGroups)
+        {
+            await Assert.That(group.Any(manager.IsGranted))
+                .IsTrue()
+                .Because($"命令 {commandName} 需要候选权限之一：{string.Join(" / ", group)}");
+        }
+    }
+
+    private static async Task AssertCommandDenied(
+        CommandRegistry registry,
+        PermissionManager manager,
+        string commandName)
+    {
+        var entry = registry.Find(commandName);
+        await Assert.That(entry).IsNotNull();
+        var security = entry!.Security;
+        await Assert.That(security).IsNotNull();
+
+        var requiredDenied = entry.RequiredCapabilities
+            .Concat(security!.RequiredCapabilities)
+            .Any(p => !manager.IsGranted(p));
+        var anyDenied = security.AnyOfCapabilityGroups
+            .Any(group => !group.Any(manager.IsGranted));
+
+        await Assert.That(requiredDenied || anyDenied)
+            .IsTrue()
+            .Because($"命令 {commandName} 不应被当前权限集放行");
     }
 
     /// <summary>

@@ -54,12 +54,14 @@ public class PermissionsPlugin : IPlugin
         // 检查权限状态
         commands.MapCommand("permissions.check",
             (Func<ICommandContext, string, Task<string>>)((ctx, permission) =>
-                ResolvePermissions(ctx).CheckAsync(permission)), CommandSecurity.Require("mobile:allow-default"));
+                ResolvePermissions(ctx).CheckAsync(permission)),
+            CommandSecurity.RequireAny("permissions:allow-check", "mobile:allow-default"));
 
         // 请求一组权限（CancellationToken 由 ICommandContext 提供，不作为 JSON 参数暴露给前端）
         commands.MapCommand("permissions.request",
             (Func<ICommandContext, string[], Task<PermissionRequestResult[]>>)((ctx, perms) =>
-                ResolvePermissions(ctx).RequestAsync(perms, ctx.CancellationToken)), CommandSecurity.Require("mobile:allow-default"));
+                ResolvePermissions(ctx).RequestAsync(perms, ctx.CancellationToken)),
+            CommandSecurity.RequireAny("permissions:allow-request", "mobile:allow-default"));
     }
 
     /// <summary>

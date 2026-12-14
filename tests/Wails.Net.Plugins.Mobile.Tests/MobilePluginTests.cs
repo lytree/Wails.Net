@@ -65,7 +65,7 @@ public sealed class MobilePluginTests
     }
 
     [Test]
-    public async Task Configure_EachCommandRequiresMobileDefaultCapability()
+    public async Task Configure_EachCommandAcceptsOwnOrLegacyMobileCapability()
     {
         foreach (var (plugin, expectedCommands) in s_pluginCommands)
         {
@@ -79,7 +79,10 @@ public sealed class MobilePluginTests
 
                 await Assert.That(entry).IsNotNull();
                 await Assert.That(entry!.Security).IsNotNull();
-                await Assert.That(entry.Security!.RequiredCapabilities).Contains("mobile:allow-default");
+                var groups = entry.Security!.AnyOfCapabilityGroups;
+                await Assert.That(groups.Count).IsGreaterThan(0);
+                await Assert.That(groups.Any(group => group.Contains("mobile:allow-default"))).IsTrue();
+                await Assert.That(groups.Any(group => group.Any(p => p.StartsWith(plugin.Name + ":allow-", StringComparison.Ordinal)))).IsTrue();
             }
         }
     }
@@ -95,10 +98,9 @@ public sealed class MobilePluginTests
             (new BiometricPlugin(),
                 ["mobile:default", "biometric:default"],
                 ["mobile:allow-default", "biometric:allow-check-availability", "biometric:allow-authenticate"]),
-            // Camera 插件未重复声明 mobile:default（由其余插件贡献），只声明自身权限集。
             (new CameraPlugin(),
-                ["camera:default"],
-                ["camera:allow-check-availability", "camera:allow-capture", "camera:allow-cancel"]),
+                ["mobile:default", "camera:default"],
+                ["mobile:allow-default", "camera:allow-check-availability", "camera:allow-capture", "camera:allow-cancel"]),
             (new GeolocationPlugin(),
                 ["mobile:default", "geolocation:default"],
                 ["mobile:allow-default", "geolocation:allow-check-availability", "geolocation:allow-get-position", "geolocation:allow-watch-position"]),

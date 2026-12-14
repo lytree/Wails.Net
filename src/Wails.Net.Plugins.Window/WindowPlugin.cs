@@ -22,6 +22,18 @@ namespace Wails.Net.Plugins.Window;
 /// </summary>
 public class WindowPlugin : IPlugin
 {
+    /// <summary>只读查询：新 readonly 权限或旧 create 总括权限。</summary>
+    private static readonly CommandSecurity WindowReadSecurity =
+        CommandSecurity.RequireAny("window:allow-readonly", "window:allow-create");
+
+    /// <summary>常规窗口修改：新 create 权限或 dangerous 权限均可。</summary>
+    private static readonly CommandSecurity WindowWriteSecurity =
+        CommandSecurity.RequireAny("window:allow-create", "window:allow-dangerous");
+
+    /// <summary>导航、脚本注入、DevTools、自定义协议等高危操作。</summary>
+    private static readonly CommandSecurity WindowDangerousSecurity =
+        CommandSecurity.RequireAny("window:allow-dangerous", "window:allow-create");
+
     /// <summary>插件名称</summary>
     public string Name => "window";
 
@@ -44,54 +56,50 @@ public class WindowPlugin : IPlugin
     {
         ArgumentNullException.ThrowIfNull(context);
 
-        // R3-B 权限声明：所有 window 命令显式声明 capability。
-        context.Permissions.RegisterPermissionSet("window:default", "window 默认权限集",
-            "window:allow-create");
-        context.Permissions.DeclarePermission("window:allow-create", "允许调用 window 插件命令");
-
-        var commands = context.Commands;
-
         // === 权限声明（对齐 Tauri v2 window 插件权限模型） ===
         // window:default — 默认权限集，仅包含只读查询能力，能力声明中引用此集合后自动授权只读操作
         // window:allow-readonly — 允许查询窗口状态（尺寸、位置、URL、缩放、可见性、焦点等）
-        // window:allow-dangerous — 允许修改窗口属性、执行 JS、注入 CSS、导航、打印、DevTools 等危险操作
-        // 说明：权限校验仅在 PermissionManager.Enabled=true 时生效，默认 Enabled=false 保持向后兼容
+        // window:allow-create — R3-B 旧版总括权限，保留给已有 capability 兼容使用
+        // window:allow-dangerous — 允许修改窗口属性、执行 JS、注入 CSS、导航、打印、DevTools 等操作
+        var commands = context.Commands;
+
         context.Permissions.RegisterPermissionSet("window:default", "窗口默认权限集（只读查询）",
             "window:allow-readonly");
         context.Permissions.DeclarePermission("window:allow-readonly", "允许查询窗口状态（尺寸、位置、URL、缩放、可见性、焦点、全屏、最大化、最小化）");
-        context.Permissions.DeclarePermission("window:allow-dangerous", "允许修改窗口属性、执行 JS、注入 CSS、导航、打印、DevTools 等危险操作");
+        context.Permissions.DeclarePermission("window:allow-create", "旧版 window 插件总括权限；新配置应按 readonly/create/dangerous 分级授权");
+        context.Permissions.DeclarePermission("window:allow-dangerous", "允许修改窗口属性、执行 JS、注入 CSS、导航、打印、DevTools 等操作");
 
         // === 标题与尺寸 ===
         commands.MapCommand("window.setTitle", (Action<ICommandContext, WindowSetTitleOptions>)((ctx, opts) =>
-            GetWindowOrThrow(ctx).SetTitle(opts.Title)), CommandSecurity.Require("window:allow-create"));
+            GetWindowOrThrow(ctx).SetTitle(opts.Title)), WindowWriteSecurity);
 
         commands.MapCommand("window.setSize", (Action<ICommandContext, WindowSizeOptions>)((ctx, opts) =>
-            GetWindowOrThrow(ctx).SetSize(opts.Width, opts.Height)), CommandSecurity.Require("window:allow-create"));
+            GetWindowOrThrow(ctx).SetSize(opts.Width, opts.Height)), WindowWriteSecurity);
 
         commands.MapCommand("window.setMinSize", (Action<ICommandContext, WindowSizeOptions>)((ctx, opts) =>
-            GetWindowOrThrow(ctx).SetMinSize(opts.Width, opts.Height)), CommandSecurity.Require("window:allow-create"));
+            GetWindowOrThrow(ctx).SetMinSize(opts.Width, opts.Height)), WindowWriteSecurity);
 
         commands.MapCommand("window.setMaxSize", (Action<ICommandContext, WindowSizeOptions>)((ctx, opts) =>
-            GetWindowOrThrow(ctx).SetMaxSize(opts.Width, opts.Height)), CommandSecurity.Require("window:allow-create"));
+            GetWindowOrThrow(ctx).SetMaxSize(opts.Width, opts.Height)), WindowWriteSecurity);
 
         commands.MapCommand("window.setPosition", (Action<ICommandContext, WindowPositionOptions>)((ctx, opts) =>
-            GetWindowOrThrow(ctx).SetPosition(opts.X, opts.Y)), CommandSecurity.Require("window:allow-create"));
+            GetWindowOrThrow(ctx).SetPosition(opts.X, opts.Y)), WindowWriteSecurity);
 
         // === 显示/隐藏/状态 ===
-        commands.MapCommand("window.close", (Action<ICommandContext>)(ctx => GetWindowOrThrow(ctx).Close()), CommandSecurity.Require("window:allow-create"));
-        commands.MapCommand("window.minimize", (Action<ICommandContext>)(ctx => GetWindowOrThrow(ctx).Minimise()), CommandSecurity.Require("window:allow-create"));
-        commands.MapCommand("window.maximize", (Action<ICommandContext>)(ctx => GetWindowOrThrow(ctx).Maximise()), CommandSecurity.Require("window:allow-create"));
-        commands.MapCommand("window.unminimize", (Action<ICommandContext>)(ctx => GetWindowOrThrow(ctx).UnMinimise()), CommandSecurity.Require("window:allow-create"));
-        commands.MapCommand("window.unmaximize", (Action<ICommandContext>)(ctx => GetWindowOrThrow(ctx).UnMaximise()), CommandSecurity.Require("window:allow-create"));
-        commands.MapCommand("window.show", (Action<ICommandContext>)(ctx => GetWindowOrThrow(ctx).Show()), CommandSecurity.Require("window:allow-create"));
-        commands.MapCommand("window.hide", (Action<ICommandContext>)(ctx => GetWindowOrThrow(ctx).Hide()), CommandSecurity.Require("window:allow-create"));
-        commands.MapCommand("window.centre", (Action<ICommandContext>)(ctx => GetWindowOrThrow(ctx).Centre()), CommandSecurity.Require("window:allow-create"));
-        commands.MapCommand("window.restore", (Action<ICommandContext>)(ctx => GetWindowOrThrow(ctx).Restore()), CommandSecurity.Require("window:allow-create"));
-        commands.MapCommand("window.focus", (Action<ICommandContext>)(ctx => GetWindowOrThrow(ctx).Focus()), CommandSecurity.Require("window:allow-create"));
+        commands.MapCommand("window.close", (Action<ICommandContext>)(ctx => GetWindowOrThrow(ctx).Close()), WindowWriteSecurity);
+        commands.MapCommand("window.minimize", (Action<ICommandContext>)(ctx => GetWindowOrThrow(ctx).Minimise()), WindowWriteSecurity);
+        commands.MapCommand("window.maximize", (Action<ICommandContext>)(ctx => GetWindowOrThrow(ctx).Maximise()), WindowWriteSecurity);
+        commands.MapCommand("window.unminimize", (Action<ICommandContext>)(ctx => GetWindowOrThrow(ctx).UnMinimise()), WindowWriteSecurity);
+        commands.MapCommand("window.unmaximize", (Action<ICommandContext>)(ctx => GetWindowOrThrow(ctx).UnMaximise()), WindowWriteSecurity);
+        commands.MapCommand("window.show", (Action<ICommandContext>)(ctx => GetWindowOrThrow(ctx).Show()), WindowWriteSecurity);
+        commands.MapCommand("window.hide", (Action<ICommandContext>)(ctx => GetWindowOrThrow(ctx).Hide()), WindowWriteSecurity);
+        commands.MapCommand("window.centre", (Action<ICommandContext>)(ctx => GetWindowOrThrow(ctx).Centre()), WindowWriteSecurity);
+        commands.MapCommand("window.restore", (Action<ICommandContext>)(ctx => GetWindowOrThrow(ctx).Restore()), WindowWriteSecurity);
+        commands.MapCommand("window.focus", (Action<ICommandContext>)(ctx => GetWindowOrThrow(ctx).Focus()), WindowWriteSecurity);
 
         // === 全屏与置顶 ===
         commands.MapCommand("window.setAlwaysOnTop", (Action<ICommandContext, WindowBoolOptions>)((ctx, opts) =>
-            GetWindowOrThrow(ctx).SetAlwaysOnTop(opts.OnTop)), CommandSecurity.Require("window:allow-create"));
+            GetWindowOrThrow(ctx).SetAlwaysOnTop(opts.OnTop)), WindowWriteSecurity);
 
         commands.MapCommand("window.setFullscreen", (Action<ICommandContext, WindowFullscreenOptions>)((ctx, opts) =>
         {
@@ -104,119 +112,119 @@ public class WindowPlugin : IPlugin
             {
                 window.UnFullscreen();
             }
-        }), CommandSecurity.Require("window:allow-create"));
+        }), WindowWriteSecurity);
 
-        commands.MapCommand("window.unfullscreen", (Action<ICommandContext>)(ctx => GetWindowOrThrow(ctx).UnFullscreen()), CommandSecurity.Require("window:allow-create"));
+        commands.MapCommand("window.unfullscreen", (Action<ICommandContext>)(ctx => GetWindowOrThrow(ctx).UnFullscreen()), WindowWriteSecurity);
 
         commands.MapCommand("window.setFrameless", (Action<ICommandContext, WindowFramelessOptions>)((ctx, opts) =>
-            GetWindowOrThrow(ctx).SetFrameless(opts.Frameless)), CommandSecurity.Require("window:allow-create"));
+            GetWindowOrThrow(ctx).SetFrameless(opts.Frameless)), WindowWriteSecurity);
 
         // === DevTools ===
-        commands.MapCommand("window.openDevTools", (Action<ICommandContext>)(ctx => GetWindowOrThrow(ctx).OpenDevTools()), CommandSecurity.Require("window:allow-create"));
-        commands.MapCommand("window.closeDevTools", (Action<ICommandContext>)(ctx => GetWindowOrThrow(ctx).CloseDevTools()), CommandSecurity.Require("window:allow-create"));
+        commands.MapCommand("window.openDevTools", (Action<ICommandContext>)(ctx => GetWindowOrThrow(ctx).OpenDevTools()), WindowDangerousSecurity);
+        commands.MapCommand("window.closeDevTools", (Action<ICommandContext>)(ctx => GetWindowOrThrow(ctx).CloseDevTools()), WindowDangerousSecurity);
 
         // === 缩放 ===
         commands.MapCommand("window.setZoom", (Action<ICommandContext, WindowZoomOptions>)((ctx, opts) =>
-            GetWindowOrThrow(ctx).SetZoom(opts.Zoom)), CommandSecurity.Require("window:allow-create"));
+            GetWindowOrThrow(ctx).SetZoom(opts.Zoom)), WindowWriteSecurity);
 
-        commands.MapCommand("window.zoomIn", (Action<ICommandContext>)(ctx => GetWindowOrThrow(ctx).ZoomIn()), CommandSecurity.Require("window:allow-create"));
-        commands.MapCommand("window.zoomOut", (Action<ICommandContext>)(ctx => GetWindowOrThrow(ctx).ZoomOut()), CommandSecurity.Require("window:allow-create"));
-        commands.MapCommand("window.zoomReset", (Action<ICommandContext>)(ctx => GetWindowOrThrow(ctx).ZoomReset()), CommandSecurity.Require("window:allow-create"));
+        commands.MapCommand("window.zoomIn", (Action<ICommandContext>)(ctx => GetWindowOrThrow(ctx).ZoomIn()), WindowWriteSecurity);
+        commands.MapCommand("window.zoomOut", (Action<ICommandContext>)(ctx => GetWindowOrThrow(ctx).ZoomOut()), WindowWriteSecurity);
+        commands.MapCommand("window.zoomReset", (Action<ICommandContext>)(ctx => GetWindowOrThrow(ctx).ZoomReset()), WindowWriteSecurity);
 
         // === 导航 ===
-        commands.MapCommand("window.goBack", (Action<ICommandContext>)(ctx => GetWindowOrThrow(ctx).GoBack()), CommandSecurity.Require("window:allow-create"));
-        commands.MapCommand("window.goForward", (Action<ICommandContext>)(ctx => GetWindowOrThrow(ctx).GoForward()), CommandSecurity.Require("window:allow-create"));
-        commands.MapCommand("window.reload", (Action<ICommandContext>)(ctx => GetWindowOrThrow(ctx).Reload()), CommandSecurity.Require("window:allow-create"));
+        commands.MapCommand("window.goBack", (Action<ICommandContext>)(ctx => GetWindowOrThrow(ctx).GoBack()), WindowDangerousSecurity);
+        commands.MapCommand("window.goForward", (Action<ICommandContext>)(ctx => GetWindowOrThrow(ctx).GoForward()), WindowDangerousSecurity);
+        commands.MapCommand("window.reload", (Action<ICommandContext>)(ctx => GetWindowOrThrow(ctx).Reload()), WindowDangerousSecurity);
 
         commands.MapCommand("window.setURL", (Action<ICommandContext, WindowSetUrlOptions>)((ctx, opts) =>
-            GetWindowOrThrow(ctx).SetURL(opts.Url)), CommandSecurity.Require("window:allow-create"));
+            GetWindowOrThrow(ctx).SetURL(opts.Url)), WindowDangerousSecurity);
 
         commands.MapCommand("window.setHTML", (Action<ICommandContext, WindowSetHtmlOptions>)((ctx, opts) =>
-            GetWindowOrThrow(ctx).SetHTML(opts.Html)), CommandSecurity.Require("window:allow-create"));
+            GetWindowOrThrow(ctx).SetHTML(opts.Html)), WindowDangerousSecurity);
 
         // === 打印与导出 ===
-        commands.MapCommand("window.print", (Action<ICommandContext>)(ctx => GetWindowOrThrow(ctx).Print()), CommandSecurity.Require("window:allow-create"));
+        commands.MapCommand("window.print", (Action<ICommandContext>)(ctx => GetWindowOrThrow(ctx).Print()), WindowDangerousSecurity);
 
         commands.MapCommand("window.printToPDF", (Action<ICommandContext, WindowPrintToPdfOptions>)((ctx, opts) =>
-            GetWindowOrThrow(ctx).PrintToPDF(opts.Path, opts.Options)), CommandSecurity.Require("window:allow-create"));
+            GetWindowOrThrow(ctx).PrintToPDF(opts.Path, opts.Options)), WindowDangerousSecurity);
 
         // === 执行 JS 与注入 CSS ===
         commands.MapCommand("window.execJS", (Action<ICommandContext, WindowExecJsOptions>)((ctx, opts) =>
-            GetWindowOrThrow(ctx).ExecJS(opts.Js)), CommandSecurity.Require("window:allow-create"));
+            GetWindowOrThrow(ctx).ExecJS(opts.Js)), WindowDangerousSecurity);
 
         commands.MapCommand("window.injectCSS", (Action<ICommandContext, WindowInjectCssOptions>)((ctx, opts) =>
-            GetWindowOrThrow(ctx).InjectCSS(opts.Css)), CommandSecurity.Require("window:allow-create"));
+            GetWindowOrThrow(ctx).InjectCSS(opts.Css)), WindowDangerousSecurity);
 
         // === 透明度 ===
         commands.MapCommand("window.setOpacity", (Action<ICommandContext, WindowOpacityOptions>)((ctx, opts) =>
-            GetWindowOrThrow(ctx).SetOpacity(opts.Opacity)), CommandSecurity.Require("window:allow-create"));
+            GetWindowOrThrow(ctx).SetOpacity(opts.Opacity)), WindowWriteSecurity);
 
         commands.MapCommand("window.getOpacity", (Func<ICommandContext, float>)(ctx =>
-            GetWindowOrThrow(ctx).GetOpacity()), CommandSecurity.Require("window:allow-create"));
+            GetWindowOrThrow(ctx).GetOpacity()), WindowReadSecurity);
 
         // === 可调整大小 ===
         commands.MapCommand("window.setResizable", (Action<ICommandContext, WindowResizableOptions>)((ctx, opts) =>
-            GetWindowOrThrow(ctx).SetResizable(opts.Resizable)), CommandSecurity.Require("window:allow-create"));
+            GetWindowOrThrow(ctx).SetResizable(opts.Resizable)), WindowWriteSecurity);
 
         // === 自定义协议 ===
         commands.MapCommand("window.registerCustomScheme", (Action<ICommandContext, WindowSchemeOptions>)((ctx, opts) =>
-            GetWindowOrThrow(ctx).RegisterCustomScheme(opts.Scheme)), CommandSecurity.Require("window:allow-create"));
+            GetWindowOrThrow(ctx).RegisterCustomScheme(opts.Scheme)), WindowDangerousSecurity);
 
         // === 任务栏 ===
         commands.MapCommand("window.setSkipTaskbar", (Action<ICommandContext, WindowSkipOptions>)((ctx, opts) =>
-            GetWindowOrThrow(ctx).SetSkipTaskbar(opts.Skip)), CommandSecurity.Require("window:allow-create"));
+            GetWindowOrThrow(ctx).SetSkipTaskbar(opts.Skip)), WindowWriteSecurity);
 
         commands.MapCommand("window.setIgnoreCursorEvents", (Action<ICommandContext, WindowIgnoreOptions>)((ctx, opts) =>
-            GetWindowOrThrow(ctx).SetIgnoreCursorEvents(opts.Ignore)), CommandSecurity.Require("window:allow-create"));
+            GetWindowOrThrow(ctx).SetIgnoreCursorEvents(opts.Ignore)), WindowWriteSecurity);
 
         commands.MapCommand("window.setBadgeCount", (Action<ICommandContext, WindowBadgeCountOptions>)((ctx, opts) =>
-            GetWindowOrThrow(ctx).SetBadgeCount(opts.Count)), CommandSecurity.Require("window:allow-create"));
+            GetWindowOrThrow(ctx).SetBadgeCount(opts.Count)), WindowWriteSecurity);
 
         commands.MapCommand("window.setBadgeLabel", (Action<ICommandContext, WindowBadgeLabelOptions>)((ctx, opts) =>
-            GetWindowOrThrow(ctx).SetBadgeLabel(opts.Label)), CommandSecurity.Require("window:allow-create"));
+            GetWindowOrThrow(ctx).SetBadgeLabel(opts.Label)), WindowWriteSecurity);
 
         commands.MapCommand("window.setVisibleOnAllWorkspaces", (Action<ICommandContext, WindowVisibleOptions>)((ctx, opts) =>
-            GetWindowOrThrow(ctx).SetVisibleOnAllWorkspaces(opts.Visible)), CommandSecurity.Require("window:allow-create"));
+            GetWindowOrThrow(ctx).SetVisibleOnAllWorkspaces(opts.Visible)), WindowWriteSecurity);
 
         commands.MapCommand("window.setBorderColor", (Action<ICommandContext, WindowBorderColorOptions>)((ctx, opts) =>
-            GetWindowOrThrow(ctx).SetBorderColor(opts.Color)), CommandSecurity.Require("window:allow-create"));
+            GetWindowOrThrow(ctx).SetBorderColor(opts.Color)), WindowWriteSecurity);
 
         commands.MapCommand("window.setFileDropEnabled", (Action<ICommandContext, WindowEnabledOptions>)((ctx, opts) =>
-            GetWindowOrThrow(ctx).SetFileDropEnabled(opts.Enabled)), CommandSecurity.Require("window:allow-create"));
+            GetWindowOrThrow(ctx).SetFileDropEnabled(opts.Enabled)), WindowWriteSecurity);
 
         // === 查询类操作（有返回值） ===
         commands.MapCommand("window.getSize", (Func<ICommandContext, WindowSizeResult>)(ctx =>
         {
             var (width, height) = GetWindowOrThrow(ctx).GetSize();
             return new WindowSizeResult { Width = width, Height = height };
-        }), CommandSecurity.Require("window:allow-create"));
+        }), WindowReadSecurity);
 
         commands.MapCommand("window.getPosition", (Func<ICommandContext, WindowPositionResult>)(ctx =>
         {
             var (x, y) = GetWindowOrThrow(ctx).GetPosition();
             return new WindowPositionResult { X = x, Y = y };
-        }), CommandSecurity.Require("window:allow-create"));
+        }), WindowReadSecurity);
 
         commands.MapCommand("window.getURL", (Func<ICommandContext, string>)(ctx =>
-            GetWindowOrThrow(ctx).GetURL()), CommandSecurity.Require("window:allow-create"));
+            GetWindowOrThrow(ctx).GetURL()), WindowReadSecurity);
 
         commands.MapCommand("window.getZoom", (Func<ICommandContext, float>)(ctx =>
-            GetWindowOrThrow(ctx).GetZoom()), CommandSecurity.Require("window:allow-create"));
+            GetWindowOrThrow(ctx).GetZoom()), WindowReadSecurity);
 
         commands.MapCommand("window.isFullscreen", (Func<ICommandContext, bool>)(ctx =>
-            GetWindowOrThrow(ctx).IsFullscreen()), CommandSecurity.Require("window:allow-create"));
+            GetWindowOrThrow(ctx).IsFullscreen()), WindowReadSecurity);
 
         commands.MapCommand("window.isMaximised", (Func<ICommandContext, bool>)(ctx =>
-            GetWindowOrThrow(ctx).IsMaximised()), CommandSecurity.Require("window:allow-create"));
+            GetWindowOrThrow(ctx).IsMaximised()), WindowReadSecurity);
 
         commands.MapCommand("window.isMinimised", (Func<ICommandContext, bool>)(ctx =>
-            GetWindowOrThrow(ctx).IsMinimised()), CommandSecurity.Require("window:allow-create"));
+            GetWindowOrThrow(ctx).IsMinimised()), WindowReadSecurity);
 
         commands.MapCommand("window.isVisible", (Func<ICommandContext, bool>)(ctx =>
-            GetWindowOrThrow(ctx).IsVisible()), CommandSecurity.Require("window:allow-create"));
+            GetWindowOrThrow(ctx).IsVisible()), WindowReadSecurity);
 
         commands.MapCommand("window.isFocused", (Func<ICommandContext, bool>)(ctx =>
-            GetWindowOrThrow(ctx).IsFocused()), CommandSecurity.Require("window:allow-create"));
+            GetWindowOrThrow(ctx).IsFocused()), WindowReadSecurity);
     }
 
     /// <summary>

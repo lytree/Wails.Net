@@ -53,12 +53,14 @@ public class BiometricPlugin : IPlugin
 
         // 检查生物识别可用性
         commands.MapCommand("biometric.checkAvailability",
-            (Func<ICommandContext, string>)(ctx => ResolveBiometric(ctx).CheckAvailability()), CommandSecurity.Require("mobile:allow-default"));
+            (Func<ICommandContext, string>)(ctx => ResolveBiometric(ctx).CheckAvailability()),
+            CommandSecurity.RequireAny("biometric:allow-check-availability", "mobile:allow-default"));
 
         // 发起生物识别认证
         commands.MapCommand("biometric.authenticate",
             (Func<ICommandContext, BiometricAuthOptions, Task<bool>>)((ctx, opts) =>
-                ResolveBiometric(ctx).AuthenticateAsync(opts.Reason)), CommandSecurity.Require("mobile:allow-default"));
+                ResolveBiometric(ctx).AuthenticateAsync(opts.Reason)),
+            CommandSecurity.RequireAny("biometric:allow-authenticate", "mobile:allow-default"));
     }
 
     /// <summary>

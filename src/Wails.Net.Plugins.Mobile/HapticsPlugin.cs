@@ -56,16 +56,19 @@ public class HapticsPlugin : IPlugin
         // 触发震动
         commands.MapCommand("haptics.vibrate",
             (Action<ICommandContext, HapticsVibrateOptions>)((ctx, opts) =>
-                ResolveHaptics(ctx).Vibrate(opts.Duration)), CommandSecurity.Require("mobile:allow-default"));
+                ResolveHaptics(ctx).Vibrate(opts.Duration)),
+            CommandSecurity.RequireAny("haptics:allow-vibrate", "mobile:allow-default"));
 
         // 取消震动
         commands.MapCommand("haptics.cancel",
-            (Action<ICommandContext>)(ctx => ResolveHaptics(ctx).Cancel()), CommandSecurity.Require("mobile:allow-default"));
+            (Action<ICommandContext>)(ctx => ResolveHaptics(ctx).Cancel()),
+            CommandSecurity.RequireAny("haptics:allow-cancel", "mobile:allow-default"));
 
         // 触发通知震动
         commands.MapCommand("haptics.notification",
             (Action<ICommandContext, HapticsNotificationOptions>)((ctx, opts) =>
-                ResolveHaptics(ctx).Notify(opts.Type)), CommandSecurity.Require("mobile:allow-default"));
+                ResolveHaptics(ctx).Notify(opts.Type)),
+            CommandSecurity.RequireAny("haptics:allow-notify", "mobile:allow-default"));
     }
 
     /// <summary>
