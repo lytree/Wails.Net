@@ -214,6 +214,51 @@ public sealed class PermissionManagerTests
         await Assert.That(sets.First().Identifier).IsEqualTo("fs:default");
     }
 
+    [Test]
+    public async Task RegisterPermissionSet_DuplicateId_MergesPermissions()
+    {
+        // 安排：插件可能分多次声明兼容权限和细粒度权限。
+        var manager = CreateManager(enabled: true, denyByDefault: true);
+        manager.RegisterPermissionSet(new PermissionSet("test:set")
+        {
+            OwnerPlugin = "first-plugin",
+            Permissions = { "test:read", "test:shared" },
+        });
+        manager.RegisterPermissionSet(new PermissionSet("test:set")
+        {
+            OwnerPlugin = "second-plugin",
+            Permissions = { "test:write", "test:shared" },
+        });
+
+        // 操作：授权合并后的集合。
+        manager.Grant("test:set");
+
+        // 断言：后注册者不能丢弃先注册的权限，重复项只保留一次。
+        await Assert.That(manager.IsGranted("test:read")).IsTrue();
+        await Assert.That(manager.IsGranted("test:write")).IsTrue();
+        var registered = manager.GetPermissionSets().Single(p => p.Identifier == "test:set");
+        await Assert.That(registered.Permissions.Count).IsEqualTo(3);
+        await Assert.That(registered.OwnerPlugin).IsEqualTo("first-plugin");
+    }
+
+    [Test]
+    public async Task ReapplyConfiguredGrants_PermissionSetRegisteredLater_ExpandsAfterRegistration()
+    {
+        // 安排：DI 构造 PermissionManager 时，插件权限集可能尚未注册。
+        var manager = CreateManager(enabled: true, denyByDefault: true, "test:default");
+        await Assert.That(manager.IsGranted("test:read")).IsFalse();
+
+        // 操作：插件随后注册权限集，Host 在声明重放完成后重新应用配置授权。
+        manager.RegisterPermissionSet(new PermissionSet("test:default")
+        {
+            Permissions = { "test:read" },
+        });
+        manager.ReapplyConfiguredGrants();
+
+        // 断言
+        await Assert.That(manager.IsGranted("test:read")).IsTrue();
+    }
+
     // ============== 窗口级 Capability 运行时隔离测试（对应 P0-1）==============
 
     [Test]

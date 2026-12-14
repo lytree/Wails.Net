@@ -66,6 +66,12 @@ public sealed class PermissionManager
     private readonly ILogger<PermissionManager>? _logger;
 
     /// <summary>
+    /// 保护同名权限集的读取—合并—替换过程。插件通常在 Host 构建期顺序注册，
+    /// 但权限集也可能在运行时由扩展动态注册，因此不能用整表覆盖代替原子合并。
+    /// </summary>
+    private readonly object _permissionSetMergeLock = new();
+
+    /// <summary>
     /// 是否启用权限检查（OPT-SEC-001）。
     /// 严格模式（<see cref="PermissionMode.Strict"/>）下始终启用；
     /// 兼容模式下由 <see cref="PermissionOptions.Enabled"/> 决定（默认 false，向后兼容）。
@@ -162,8 +168,44 @@ public sealed class PermissionManager
     {
         ArgumentException.ThrowIfNullOrEmpty(permissionSet.Identifier);
         permissionSet.OwnerPlugin ??= CurrentPluginScope;
-        _permissionSets[permissionSet.Identifier] = permissionSet;
+
+        lock (_permissionSetMergeLock)
+        {
+            if (_permissionSets.TryGetValue(permissionSet.Identifier, out var existing))
+            {
+                // 同名集合采用加法合并。插件可能分多次声明兼容权限与细粒度权限，
+                // 后注册者不得丢弃先注册者（曾导致 window/store 的 allow-default 被覆盖）。
+                var mergedPermissions = new HashSet<string>(existing.Permissions, StringComparer.Ordinal);
+                mergedPermissions.UnionWith(permissionSet.Permissions);
+                permissionSet.Permissions = mergedPermissions.ToList();
+                permissionSet.OwnerPlugin = existing.OwnerPlugin ?? permissionSet.OwnerPlugin;
+
+                if (string.IsNullOrWhiteSpace(permissionSet.Description))
+                {
+                    permissionSet.Description = existing.Description;
+                }
+            }
+
+            _permissionSets[permissionSet.Identifier] = permissionSet;
+        }
+
         _logger?.LogDebug("已注册权限集: {Identifier}（{Count} 个权限）", permissionSet.Identifier, permissionSet.Permissions.Count);
+    }
+
+    /// <summary>
+    /// 在插件权限集物化后重新应用配置中的初始授权。
+    /// <para>
+    /// <see cref="PermissionManager"/> 由 DI 构造时，插件权限集可能尚未注册；
+    /// 此时配置里的 <c>window:default</c> 等标识只能按普通权限字面量记录。
+    /// 插件声明重放完成后调用本方法，可将这些既有配置按完整权限集展开。
+    /// </para>
+    /// </summary>
+    internal void ReapplyConfiguredGrants()
+    {
+        foreach (var permission in _options.Permissions)
+        {
+            Grant(permission);
+        }
     }
 
     /// <summary>

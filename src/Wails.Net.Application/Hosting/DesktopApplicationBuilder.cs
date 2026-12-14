@@ -374,6 +374,10 @@ public sealed class DesktopApplicationBuilder
             _deferredPermissions.ReplayInto(permissionManager);
         }
 
+        // PermissionManager 构造时插件权限集可能尚未注册，配置中的命名集合会被当作字面量记录。
+        // 权限集物化后重新展开一次，确保 appsettings 的 Permissions 与 capability 文件行为一致。
+        permissionManager?.ReapplyConfiguredGrants();
+
         // 初始化 Scope 绑定：从 PermissionOptions.Scopes 配置创建 IScope 实例并绑定到权限。
         // 对应 Tauri v2 的 Scope 配置加载：appsettings.json 中的路径/URL 白名单转换为运行时约束。
         // 原本在 InitializePlugins 中基于临时 ServiceProvider 执行，现移至 Host 构建后，

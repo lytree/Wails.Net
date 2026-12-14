@@ -117,6 +117,66 @@ public sealed class CommandSecurityEnforcementTests
     }
 
     /// <summary>
+    /// 候选权限组内任一权限已授权时应放行；新旧权限标识是“或”关系。
+    /// </summary>
+    [Test]
+    public async Task RequireAny_CapabilityAlternativeGranted_IsAllowed()
+    {
+        var registry = BuildFsReadRegistry(
+            CommandSecurity.RequireAny("fs:allow-read", "fs:allow-default"));
+        var manager = CreateManager(enabled: true, denyByDefault: true, "fs:allow-default");
+        var dispatcher = new CommandDispatcher(registry, EmptyServices(),
+            NullLogger<CommandDispatcher>.Instance, manager);
+
+        var request = new InvokeRequest(Guid.NewGuid(), "fs.read",
+            JsonDocument.Parse(@"{""path"":""/tmp/x""}").RootElement);
+        var response = await dispatcher.DispatchAsync(request);
+
+        await Assert.That(response.Success).IsTrue();
+        await Assert.That(response.Result).IsEqualTo("read:/tmp/x");
+    }
+
+    /// <summary>
+    /// 候选权限组内没有任何权限时必须拒绝，不能因为使用 RequireAny 而变成公开命令。
+    /// </summary>
+    [Test]
+    public async Task RequireAny_NoAlternativeGranted_IsDenied()
+    {
+        var registry = BuildFsReadRegistry(
+            CommandSecurity.RequireAny("fs:allow-read", "fs:allow-default"));
+        var manager = CreateManager(enabled: true, denyByDefault: true);
+        var dispatcher = new CommandDispatcher(registry, EmptyServices(),
+            NullLogger<CommandDispatcher>.Instance, manager);
+
+        var request = new InvokeRequest(Guid.NewGuid(), "fs.read",
+            JsonDocument.Parse(@"{""path"":""/tmp/x""}").RootElement);
+        var response = await dispatcher.DispatchAsync(request);
+
+        await Assert.That(response.Success).IsFalse();
+        await Assert.That(response.Error).Contains("Permission denied");
+    }
+
+    /// <summary>
+    /// WithAnyOf 追加的候选组与原 RequiredCapabilities 之间仍是 AND 关系。
+    /// </summary>
+    [Test]
+    public async Task WithAnyOf_RequiredCapabilityMissing_IsDenied()
+    {
+        var registry = BuildFsReadRegistry(
+            CommandSecurity.Require("fs:allow-scope").WithAnyOf("fs:allow-read", "fs:allow-default"));
+        var manager = CreateManager(enabled: true, denyByDefault: true, "fs:allow-read");
+        var dispatcher = new CommandDispatcher(registry, EmptyServices(),
+            NullLogger<CommandDispatcher>.Instance, manager);
+
+        var request = new InvokeRequest(Guid.NewGuid(), "fs.read",
+            JsonDocument.Parse(@"{""path"":""/tmp/x""}").RootElement);
+        var response = await dispatcher.DispatchAsync(request);
+
+        await Assert.That(response.Success).IsFalse();
+        await Assert.That(response.Error).Contains("Permission denied");
+    }
+
+    /// <summary>
     /// CommandSecurity.WithScope 的 ScopeMapping 在 dispatcher 链路生效：scope 内放行、scope 外拒绝。
     /// 显式声明优先：即使源生成器为同名命令注册了 extractor（模拟），本测试也只验证显式路径。
     /// </summary>

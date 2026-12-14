@@ -20,8 +20,15 @@ namespace Wails.Net.Application.Commands;
 /// </summary>
 public sealed class CommandSecurity
 {
-    /// <summary>调用该命令所需的最小 capability / permission 标识列表。</summary>
+    /// <summary>调用该命令所需的最小 capability / permission 标识列表。列表中的权限必须全部满足。</summary>
     public IReadOnlyList<string> RequiredCapabilities { get; init; } = System.Array.Empty<string>();
+
+    /// <summary>
+    /// 候选权限组列表。每组内任意一个权限已授权即视为该组通过，组与组之间仍为 AND。
+    /// 用于“新细粒度权限或旧版总括权限”的兼容场景；不改变 <see cref="RequiredCapabilities"/> 的全满足语义。
+    /// </summary>
+    public IReadOnlyList<IReadOnlyList<string>> AnyOfCapabilityGroups { get; init; }
+        = System.Array.Empty<IReadOnlyList<string>>();
 
     /// <summary>参数名 → 权限标识的映射。运行时从 JSON 参数按名取值做 Scope 校验（零反射：按属性名取 JsonElement）。</summary>
     public IReadOnlyList<ScopeMapping> ScopeMappings { get; init; } = System.Array.Empty<ScopeMapping>();
@@ -40,6 +47,48 @@ public sealed class CommandSecurity
         return new CommandSecurity
         {
             RequiredCapabilities = capabilities,
+        };
+    }
+
+    /// <summary>
+    /// 要求至少一个 capability 才能调用；与 <see cref="Require"/> 的“全部满足”不同。
+    /// 多个候选属于同一组，适用于新旧权限标识兼容，而不是同时要求这些权限。
+    /// </summary>
+    /// <param name="capabilities">同一候选组内的权限标识。</param>
+    /// <returns>包含一个候选权限组的安全声明。</returns>
+    public static CommandSecurity RequireAny(params string[] capabilities)
+    {
+        ArgumentNullException.ThrowIfNull(capabilities);
+        if (capabilities.Length == 0 || capabilities.Any(string.IsNullOrWhiteSpace))
+        {
+            throw new ArgumentException("候选权限组至少需要一个非空权限标识。", nameof(capabilities));
+        }
+
+        return new CommandSecurity
+        {
+            AnyOfCapabilityGroups = [capabilities],
+        };
+    }
+
+    /// <summary>
+    /// 追加一个候选权限组；每组内任一权限满足即可，不同组之间必须全部通过。
+    /// </summary>
+    /// <param name="capabilities">候选权限标识。</param>
+    /// <returns>包含原有声明与新候选组的安全声明。</returns>
+    public CommandSecurity WithAnyOf(params string[] capabilities)
+    {
+        ArgumentNullException.ThrowIfNull(capabilities);
+        if (capabilities.Length == 0 || capabilities.Any(string.IsNullOrWhiteSpace))
+        {
+            throw new ArgumentException("候选权限组至少需要一个非空权限标识。", nameof(capabilities));
+        }
+
+        return new CommandSecurity
+        {
+            RequiredCapabilities = RequiredCapabilities,
+            AnyOfCapabilityGroups = AnyOfCapabilityGroups.Append(capabilities).ToArray(),
+            ScopeMappings = ScopeMappings,
+            IsPublic = IsPublic,
         };
     }
 
@@ -78,6 +127,7 @@ public sealed class CommandSecurity
         return new CommandSecurity
         {
             RequiredCapabilities = RequiredCapabilities,
+            AnyOfCapabilityGroups = AnyOfCapabilityGroups,
             ScopeMappings = merged,
             IsPublic = IsPublic,
         };

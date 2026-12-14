@@ -154,6 +154,32 @@ public sealed class ManifestGeneratorTests
     /// 不再被豁免，必须显式 <c>Require(...)</c> 或 <c>Public()</c>。
     /// </summary>
     [Test]
+    public async Task FindUncoveredCapabilities_AnyOfGroupAcceptsOneGrantedAlternative()
+    {
+        var registry = new CommandRegistry();
+        registry.MapCommand("window.getSize", () => { },
+            CommandSecurity.RequireAny("window:allow-readonly", "window:allow-create"));
+        registry.MapCommand("window.setTitle", (string title) => { },
+            CommandSecurity.RequireAny("window:allow-create", "window:allow-dangerous"));
+
+        var readOnlyCapabilities = new List<Capability>
+        {
+            new("main") { Permissions = { "window:allow-readonly" } },
+        };
+        var uncovered = ManifestGenerator.FindUncoveredCapabilities(registry, readOnlyCapabilities);
+        await Assert.That(uncovered).Count().IsEqualTo(1);
+        await Assert.That(uncovered[0]).Contains("window.setTitle");
+        await Assert.That(uncovered[0]).Contains("window:allow-create' / 'window:allow-dangerous");
+
+        var legacyCapabilities = new List<Capability>
+        {
+            new("main") { Permissions = { "window:allow-create" } },
+        };
+        uncovered = ManifestGenerator.FindUncoveredCapabilities(registry, legacyCapabilities);
+        await Assert.That(uncovered).IsEmpty();
+    }
+
+    [Test]
     public async Task FindUncoveredCapabilities_ReportsCommandWithoutSecurityDeclaration()
     {
         var registry = new CommandRegistry();

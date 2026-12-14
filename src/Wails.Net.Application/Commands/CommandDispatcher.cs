@@ -164,6 +164,15 @@ public sealed class CommandDispatcher
                     return new InvokeResponse(request.Id, false, null, $"Permission denied: {request.Method}");
                 }
 
+                if (entry.Security?.AnyOfCapabilityGroups.Count > 0 &&
+                    !ValidateAnyOfCapabilityGroups(entry.Security.AnyOfCapabilityGroups, ctx, out var deniedGroup))
+                {
+                    _logger?.LogWarning("权限拒绝: 命令 {Method} 需要以下任一能力 {Capabilities}（窗口={Window}，来源={Origin}）",
+                        request.Method, string.Join(" | ", deniedGroup),
+                        ctx.WindowName ?? "未知", string.IsNullOrEmpty(ctx.Origin) ? "本地" : ctx.Origin);
+                    return new InvokeResponse(request.Id, false, null, $"Permission denied: {request.Method}");
+                }
+
                 // Scope 校验：通过源生成器编译期生成的 ScopeExtractor 委托提取参数值，
                 // 适配 [ScopeParameter] 标记的 string 参数。
                 // 实现 IScopeParameter 的 Options 类的 Scope 提取应由源生成器扩展生成 ScopeExtractor，
@@ -210,6 +219,41 @@ public sealed class CommandDispatcher
     /// Scope 校验用 JSON 序列化选项（与 MapCommandExtensions 保持一致）。
     /// </summary>
     private static readonly JsonSerializerOptions _scopeJsonOptions = new(JsonSerializerDefaults.Web);
+
+    /// <summary>
+    /// 校验候选权限组：每组至少一个权限在当前窗口与来源下已授权。
+    /// </summary>
+    /// <param name="groups">候选权限组。</param>
+    /// <param name="context">命令上下文，提供窗口与来源信息。</param>
+    /// <param name="deniedGroup">未通过的首个候选组。</param>
+    /// <returns>所有候选组均至少有一个权限通过时返回 true。</returns>
+    private bool ValidateAnyOfCapabilityGroups(
+        IReadOnlyList<IReadOnlyList<string>> groups,
+        ICommandContext context,
+        out IReadOnlyList<string> deniedGroup)
+    {
+        foreach (var group in groups)
+        {
+            var allowed = false;
+            foreach (var permission in group)
+            {
+                if (_permissionManager!.IsGranted(permission, context.WindowName, context.Origin))
+                {
+                    allowed = true;
+                    break;
+                }
+            }
+
+            if (!allowed)
+            {
+                deniedGroup = group;
+                return false;
+            }
+        }
+
+        deniedGroup = Array.Empty<string>();
+        return true;
+    }
 
     /// <summary>
     /// 收集命令所需的能力列表。

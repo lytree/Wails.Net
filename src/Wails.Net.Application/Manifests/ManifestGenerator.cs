@@ -437,7 +437,7 @@ public static class ManifestGenerator
     /// <item>所有注册命令的 <see cref="CommandRegistry.CommandEntry.RequiredCapabilities"/>
     /// 必须出现在至少一个 capability 的 permissions 集合中；</item>
     /// <item>带 <c>!</c> 前缀的权限是显式拒绝，<b>不计入</b>覆盖集合；</item>
-    /// <item>匿名命令（RequiredCapabilities 为空）不参与校验。</item>
+    /// <item>显式公开命令不参与校验；普通 RequiredCapabilities 必须全部覆盖，每个候选权限组至少覆盖一项。</item>
     /// </list>
     /// 注意：permission set（如 <c>fs:default</c>）的字面展开由
     /// <see cref="PermissionManager"/> 在运行时处理，本校验只做字面匹配；
@@ -487,8 +487,12 @@ public static class ManifestGenerator
             {
                 continue;
             }
-            var required = entry.RequiredCapabilities;
-            if (required.Count == 0)
+            var required = entry.RequiredCapabilities
+                .Concat(entry.Security?.RequiredCapabilities ?? [])
+                .Distinct(StringComparer.Ordinal)
+                .ToArray();
+            var anyOfGroups = entry.Security?.AnyOfCapabilityGroups ?? [];
+            if (required.Length == 0 && anyOfGroups.Count == 0)
             {
                 // Security 已声明但未声明能力且非公开 → 未覆盖（SEC-H-001 阶段一 守门）
                 if (entry.Security is not null)
@@ -509,6 +513,14 @@ public static class ManifestGenerator
                 if (!granted.Contains(capabilityId))
                 {
                     uncovered.Add($"命令 '{name}' 需要能力 '{capabilityId}'，但未被任何 capability 覆盖");
+                }
+            }
+
+            foreach (var group in anyOfGroups)
+            {
+                if (!group.Any(granted.Contains))
+                {
+                    uncovered.Add($"命令 '{name}' 需要以下任一能力 '{string.Join("' / '", group)}'，但未被任何 capability 覆盖");
                 }
             }
         }
