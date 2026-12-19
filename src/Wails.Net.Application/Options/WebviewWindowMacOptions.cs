@@ -24,6 +24,9 @@ public class WebviewWindowMacOptions
     /// </summary>
     public int Backdrop { get; set; }
 
+    /// <summary>覆盖应用的半透明背景材质，对应 Wails v3 macOS 窗口选项。</summary>
+    public MacBackdropMaterial? BackdropMaterial { get; set; }
+
     /// <summary>
     /// 窗口层级（0=Normal、1=Floating、2=TornOffMenu、3=ModalPanel、4=MainMenu、
     /// 5=Status、6=PopUpMenu、7=ScreenSaver）。

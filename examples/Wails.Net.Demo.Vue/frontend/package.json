@@ -11,13 +11,13 @@
   },
   "dependencies": {
     "@wailsnet/runtime": "workspace:*",
-    "vue": "^3.5.45"
+    "vue": "^3.5.48"
   },
   "devDependencies": {
-    "@vitejs/plugin-vue": "^6.0.10",
+    "@vitejs/plugin-vue": "^6.1.2",
     "vue-jsx-vapor": "^2.7.4",
     "typescript": "^5.9.3",
-    "vite": "^8.3.8",
-    "vue-tsc": "^3.3.14"
+    "vite": "^8.4.4",
+    "vue-tsc": "^3.4.3"
   }
 }

@@ -986,22 +986,16 @@ public sealed partial class LinuxWebviewWindow
         // 对应 Go 版 webview_window_linux.go 中的 BackgroundType 处理。
         var isTransparent = string.Equals(type, "transparent", StringComparison.OrdinalIgnoreCase)
                             || string.Equals(type, "translucent", StringComparison.OrdinalIgnoreCase);
-        _translucent = isTransparent;
+        SetTranslucent(isTransparent);
 
         if (_webView is null || !OperatingSystem.IsLinux())
         {
             return;
         }
 
-        var settings = _webView.GetSettings();
-        if (settings is null)
-        {
-            return;
-        }
-
-        // 透明背景通过 WebKit Settings 的 draw-compositing-indicators 属性辅助可视化合成分层，
-        // 同时通过 WebView 合成模式使背景可透明显示（依赖 compositor 支持）。
-        settings.SetDrawCompositingIndicators(isTransparent);
+        // 合成调试标记不会改变 WebKit 的背景透明度。
+        var color = new Gdk.RGBA { Red = 1, Green = 1, Blue = 1, Alpha = isTransparent ? 0 : 1 };
+        _webView.SetBackgroundColor(color);
     }
 
     /// <inheritdoc />

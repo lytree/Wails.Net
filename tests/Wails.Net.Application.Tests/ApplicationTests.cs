@@ -14,6 +14,32 @@ namespace Wails.Net.Application.Tests;
 [NotInParallel]
 public sealed class ApplicationTests
 {
+    [Test]
+    public async Task ShutdownAsync_ConcurrentAndReentrant_InvokesHookOnce()
+    {
+        var app = new Application(new ApplicationOptions { Name = "ConcurrentShutdown" });
+        app.SetPlatformApp(new ServerPlatformApp(app.Options));
+        // 白盒测试：模拟 Run 进入消息循环后的状态。
+        typeof(Application).GetField("_isRunning", System.Reflection.BindingFlags.NonPublic |
+            System.Reflection.BindingFlags.Instance)!.SetValue(app, true);
+        int calls = 0;
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var release = new ManualResetEventSlim();
+        app.OnShutdown(() =>
+        {
+            Interlocked.Increment(ref calls);
+            app.Quit();
+            entered.TrySetResult();
+            release.Wait(TimeSpan.FromSeconds(10));
+        });
+        var first = Task.Run(() => app.ShutdownAsync(CancellationToken.None));
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        var others = Enumerable.Range(0, 99).Select(_ => app.ShutdownAsync(CancellationToken.None)).ToArray();
+        release.Set();
+        await Task.WhenAll(others.Append(first));
+        await Assert.That(calls).IsEqualTo(1);
+    }
+
     /// <summary>
     /// 通过反射设置窗口的平台实现，因为 Impl 的 setter 是 internal 的。
     /// DestroyWindow 会调用 window.Close()，而 Close() 要求 Impl 不为 null。

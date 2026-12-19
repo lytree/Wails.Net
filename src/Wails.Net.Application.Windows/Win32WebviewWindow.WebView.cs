@@ -418,14 +418,15 @@ public sealed partial class Win32WebviewWindow
         // 所有字段均为空时退化为默认调用，避免传入空 CoreWebView2EnvironmentOptions 触发不必要的运行时配置。
         if (browserExecutableFolder is null
             && userDataFolder is null
-            && additionalArgs.Count == 0)
+            && additionalArgs.Count == 0 && !_windowsOptions.AllowSingleSignOnUsingOSPrimaryAccount)
         {
             return CoreWebView2Environment.CreateAsync();
         }
 
-        var environmentOptions = additionalArgs.Count > 0
+        var environmentOptions = additionalArgs.Count > 0 || _windowsOptions.AllowSingleSignOnUsingOSPrimaryAccount
             ? new CoreWebView2EnvironmentOptions
             {
+                AllowSingleSignOnUsingOSPrimaryAccount = _windowsOptions.AllowSingleSignOnUsingOSPrimaryAccount,
                 AdditionalBrowserArguments = string.Join(" ", additionalArgs),
             }
             : null;

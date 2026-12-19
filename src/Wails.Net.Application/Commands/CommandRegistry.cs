@@ -192,6 +192,11 @@ public sealed class CommandRegistry
     /// <returns>命令名集合。</returns>
     public IEnumerable<string> GetCommandNames() => _commands.Keys;
 
+    /// <summary>列出严格模式下因缺少安全声明而无法调用的命令，供插件权限审计使用。</summary>
+    public IReadOnlyList<string> GetCommandsWithoutSecurityDeclaration() =>
+        _commands.Values.Where(entry => !entry.HasSecurityDeclaration)
+            .Select(entry => entry.Name).Order(StringComparer.Ordinal).ToArray();
+
     /// <summary>
     /// 命令条目，记录命令名、调用器委托、业务参数类型和所需能力列表。
     /// <see cref="Invoker"/> 为编译期构建的强类型委托（由 <see cref="MapCommandExtensions"/> 闭包捕获目标实例），
@@ -218,6 +223,7 @@ public sealed class CommandRegistry
         string? PluginName = null)
     {
         internal Type? ResultType { get; init; }
+        internal bool HasSecurityDeclaration => Security is not null || RequiredCapabilities.Count > 0;
 
         /// <summary>
         /// 业务参数类型列表；<see cref="ParameterTypes"/> 为 null 时返回空列表。

@@ -28,7 +28,7 @@ namespace Wails.Net.Application.Transport;
 /// </list>
 /// </para>
 /// </summary>
-public sealed class NativeIpcTransport : INativeIpcTransport
+public sealed class NativeIpcTransport : INativeIpcTransport, IAsyncWailsEventListener
 {
     /// <summary>
     /// 消息处理器实例。
@@ -227,6 +227,10 @@ public sealed class NativeIpcTransport : INativeIpcTransport
     /// <param name="senderWindowId">事件来源窗口 ID，可为 null（应用级事件）。</param>
     /// <param name="targetWindowId">定向目标窗口 ID；null 表示广播。</param>
     public void NotifyEvent(string eventName, object? data, uint? senderWindowId = null, uint? targetWindowId = null)
+        => NotifyEventAsync(eventName, data, senderWindowId, targetWindowId).AsTask().GetAwaiter().GetResult();
+
+    /// <summary>异步等待事件入队，对应 Wails v3 原生 IPC 事件投递。</summary>
+    public async ValueTask NotifyEventAsync(string eventName, object? data, uint? senderWindowId = null, uint? targetWindowId = null)
     {
         if (_windowImpls.IsEmpty)
         {
@@ -248,7 +252,7 @@ public sealed class NativeIpcTransport : INativeIpcTransport
             var target = targetWindowId.Value;
             if (_windowImpls.ContainsKey(target))
             {
-                _eventQueue.Enqueue(target, () => PostToWindowAsync(target, json));
+                await _eventQueue.EnqueueAsync(target, () => PostToWindowAsync(target, json)).ConfigureAwait(false);
             }
             return;
         }
@@ -256,7 +260,7 @@ public sealed class NativeIpcTransport : INativeIpcTransport
         foreach (var windowId in _windowImpls.Keys)
         {
             var id = windowId;
-            _eventQueue.Enqueue(id, () => PostToWindowAsync(id, json));
+            await _eventQueue.EnqueueAsync(id, () => PostToWindowAsync(id, json)).ConfigureAwait(false);
         }
     }
 

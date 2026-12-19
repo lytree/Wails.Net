@@ -343,6 +343,13 @@ public class NotificationService : IServiceStartup, IServiceShutdown
     /// <param name="icon">图标字节数据，为 null 时使用默认图标名称。</param>
     private void SendLinuxNotification(string title, string body, byte[]? icon)
     {
+        // 无桌面会话时避免启动两个必然失败的通知进程。
+        if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("DBUS_SESSION_BUS_ADDRESS"))
+            && string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("DISPLAY"))
+            && !File.Exists(Path.Combine(Environment.GetEnvironmentVariable("XDG_RUNTIME_DIR") ?? "/run/user/none", "bus")))
+        {
+            return;
+        }
         var iconArg = ResolveLinuxIcon(icon);
         var psi = new ProcessStartInfo
         {

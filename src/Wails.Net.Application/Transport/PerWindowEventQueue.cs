@@ -1,4 +1,6 @@
 using System.Collections.Concurrent;
+using System.Diagnostics;
+using System.Diagnostics.Metrics;
 using System.Threading.Channels;
 using Microsoft.Extensions.Logging;
 
@@ -30,6 +32,11 @@ namespace Wails.Net.Application.Transport;
 /// </summary>
 internal sealed class PerWindowEventQueue
 {
+    private static readonly Meter QueueMeter = new("Wails.Net.Application.Events");
+    private static readonly Histogram<double> SlotWait = QueueMeter.CreateHistogram<double>("wails.events.wait", "ms");
+    private static readonly Histogram<int> QueueDepth = QueueMeter.CreateHistogram<int>("wails.events.depth");
+    private static readonly Counter<long> CanceledWrites = QueueMeter.CreateCounter<long>("wails.events.canceled");
+
     /// <summary>
     /// 默认每窗口队列容量。与 Wails v3 <c>eventQueueCapacity = 64</c> 对齐
     /// （v3 实测 16/64/256/1024 对应 p99 延迟 179/257/329/427µs，64 为延迟与吞吐折中点）。
@@ -76,11 +83,15 @@ internal sealed class PerWindowEventQueue
     /// <param name="windowId">目标窗口 ID。</param>
     /// <param name="delivery">投递操作（实际调用平台发送 API）。</param>
     public void Enqueue(uint windowId, Func<Task> delivery)
+        => EnqueueAsync(windowId, delivery).AsTask().GetAwaiter().GetResult();
+
+    /// <summary>异步等待窗口队列空位，对应 Wails v3 事件队列的背压行为。</summary>
+    public ValueTask EnqueueAsync(uint windowId, Func<Task> delivery)
     {
         ArgumentNullException.ThrowIfNull(delivery);
 
         var queue = _windows.GetOrAdd(windowId, id => new WindowQueue(id, _capacity, _logger));
-        queue.Enqueue(delivery);
+        return queue.EnqueueAsync(delivery);
     }
 
     /// <summary>
@@ -157,7 +168,8 @@ internal sealed class PerWindowEventQueue
             _logger = logger;
             _channel = Channel.CreateUnbounded<Func<Task>>(new UnboundedChannelOptions
             {
-                SingleReader = true,
+                // CloseAsync 也会读取并释放尚未投递的消息。
+                SingleReader = false,
                 SingleWriter = false,
                 AllowSynchronousContinuations = false
             });
@@ -166,22 +178,24 @@ internal sealed class PerWindowEventQueue
         }
 
         /// <summary>
-        /// 取得槽位后写入通道；队列满时阻塞当前线程。
+        /// 队列关闭时取消尚未取得槽位的写入。
         /// </summary>
-        public void Enqueue(Func<Task> delivery)
+        public async ValueTask EnqueueAsync(Func<Task> delivery)
         {
             if (Volatile.Read(ref _closed) != 0)
             {
                 return;
             }
 
+            var started = SlotWait.Enabled ? Stopwatch.GetTimestamp() : 0;
             try
             {
-                _slots.Wait(_cts.Token);
+                await _slots.WaitAsync(_cts.Token).ConfigureAwait(false);
             }
             catch (OperationCanceledException)
             {
                 // 窗口已关闭，丢弃该事件（对应 Go 版 closeEventQueue 语义）。
+                CanceledWrites.Add(1);
                 return;
             }
             catch (ObjectDisposedException)
@@ -192,7 +206,10 @@ internal sealed class PerWindowEventQueue
             if (Volatile.Read(ref _closed) != 0 || !_channel.Writer.TryWrite(delivery))
             {
                 ReleaseSlot();
+                CanceledWrites.Add(1);
             }
+            if (started != 0) SlotWait.Record(Stopwatch.GetElapsedTime(started).TotalMilliseconds);
+            if (QueueDepth.Enabled && _channel.Reader.CanCount) QueueDepth.Record(_channel.Reader.Count);
         }
 
         /// <summary>

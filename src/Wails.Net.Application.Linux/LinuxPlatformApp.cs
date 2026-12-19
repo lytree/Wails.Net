@@ -610,6 +610,7 @@ public sealed class LinuxPlatformApp : IPlatformApp
             // 默认回退到 X11 以避免 gdk_seat_get_keyboard 等错误。
             // 用户显式设置 GDK_BACKEND 时尊重用户选择。
             SelectDisplayBackend();
+            LinuxGpuPolicyMapper.ConfigureWaylandRenderer();
 
             // GirCore 0.8.0 要求先调用 Module.Initialize() 注册 DllImportResolver，
             // 否则 P/Invoke 无法将 "Gtk" 等 GirCore 内部库名映射到实际的 libgtk-4.so.0。
@@ -846,6 +847,12 @@ public sealed class LinuxPlatformApp : IPlatformApp
         _systemEventWatcher = null;
 
         _mainLoop?.Quit();
+        ReleaseSingleInstanceLock();
+    }
+
+    /// <inheritdoc />
+    public void ReleaseSingleInstanceLock()
+    {
         _singleInstanceSocket?.Dispose();
         _singleInstanceSocket = null;
         if (_singleInstanceSocketPath is not null && System.IO.File.Exists(_singleInstanceSocketPath))
@@ -874,6 +881,11 @@ public sealed class LinuxPlatformApp : IPlatformApp
         // 通过 LinuxMenu 构建 GMenu 模型与 ActionGroup（含所有菜单项回调）。
         // 对应 Go 版 application_linux_gtk3.go 中的菜单构建逻辑。
         // LinuxMenu 同时创建 SimpleAction 并连接 OnActivate 回调，使菜单项点击可响应。
+        menu.UpdateDispatcher = action =>
+        {
+            if (IsOnMainThread()) action();
+            else DispatchOnMainThread(action);
+        };
         _appMenu = new LinuxMenu(menu);
 
         // 菜单可在运行时增删改：每次重建都会产生新的 GMenu / ActionGroup 对象，

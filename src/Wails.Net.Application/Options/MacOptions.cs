@@ -66,6 +66,9 @@ public class MacOptions
     /// </summary>
     public int Backdrop { get; set; }
 
+    /// <summary>半透明背景材质，对应 Wails v3 的 macOS BackdropMaterial，未指定时沿用系统默认值。</summary>
+    public MacBackdropMaterial? BackdropMaterial { get; set; }
+
     /// <summary>
     /// WKWebView 偏好设置。
     /// </summary>

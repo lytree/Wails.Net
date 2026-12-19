@@ -360,6 +360,16 @@ public sealed partial class Win32WebviewWindow
     /// <inheritdoc />
     public void SetResizable(bool resizable)
     {
+        if (Application.Get()?.PlatformApp is WindowsPlatformApp platform && !platform.IsOnMainThread())
+        {
+            platform.DispatchOnMainThread(() => ApplyResizable(resizable));
+            return;
+        }
+        ApplyResizable(resizable);
+    }
+
+    private void ApplyResizable(bool resizable)
+    {
         if (_hwnd.IsNull)
         {
             return;

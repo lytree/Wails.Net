@@ -15,6 +15,35 @@ namespace Wails.Net.Application.Platform;
 /// </remarks>
 internal static class LinuxGpuPolicyMapper
 {
+    internal static void ConfigureWaylandRenderer()
+    {
+        // Flatpak 下 /sys/module 可能不可见，PCI 驱动目录仍可用。
+        if (Environment.GetEnvironmentVariable("WEBKIT_DISABLE_DMABUF_RENDERER") is not null ||
+            string.IsNullOrEmpty(Environment.GetEnvironmentVariable("WAYLAND_DISPLAY")) ||
+            Environment.GetEnvironmentVariable("GDK_BACKEND") == "x11" ||
+            !(Directory.Exists("/sys/module/nvidia") || Directory.Exists("/sys/bus/pci/drivers/nvidia")))
+            return;
+
+        try
+        {
+            // 混合显卡机器仅在 NVIDIA 驱动已连接显示器时应用兼容设置。
+            foreach (var output in Directory.EnumerateDirectories("/sys/class/drm", "card*-*"))
+            {
+                var card = Path.GetFileName(output).Split('-')[0];
+                var driver = new DirectoryInfo($"/sys/class/drm/{card}/device/driver").LinkTarget;
+                if (Path.GetFileName(driver) == "nvidia" && File.ReadAllText(Path.Combine(output, "status")).Trim() == "connected")
+                {
+                    Environment.SetEnvironmentVariable("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
+                    return;
+                }
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            System.Diagnostics.Trace.TraceInformation("无法读取 DRM 设备状态：{0}", ex.Message);
+        }
+    }
+
     /// <summary>
     /// 将跨平台策略枚举映射为 WebKit 策略。
     /// </summary>

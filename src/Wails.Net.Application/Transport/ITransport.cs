@@ -50,6 +50,13 @@ public interface IWailsEventListener
     void NotifyEvent(string eventName, object? data, uint? senderWindowId = null, uint? targetWindowId = null);
 }
 
+/// <summary>支持异步背压的事件监听器，对应 Wails v3 transport_event_ipc.go。</summary>
+public interface IAsyncWailsEventListener : IWailsEventListener
+{
+    /// <summary>等待事件进入目标窗口的有序队列。</summary>
+    ValueTask NotifyEventAsync(string eventName, object? data, uint? senderWindowId = null, uint? targetWindowId = null);
+}
+
 /// <summary>
 /// 资源服务器传输接口，用于提供资源服务的传输层。
 /// 对应 Wails v3 Go 版本中的 AssetServerTransport 接口。

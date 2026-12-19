@@ -1484,4 +1484,13 @@ compare API 显示 `ahead_by=54`（分支点 `afa709f`），但其中**触及 `v
 - Windows：资产服务器页面内的嵌套 Worker 可正常启动（wails#6128）。
 - 三平台：托盘标签中的 ANSI 转义码被剥离，不再原样显示。
 
+## 16. 2026-12-19 基线与双周发布
+
+[正式版](https://github.com/wailsapp/wails/releases/tag/v3.1.0) 与 npm latest 仍为 3.1.0。上游 minor 改为双周发布，nightly 仅用于提前评估。
+[本次跟踪范围](https://github.com/wailsapp/wails/compare/v3.2.0-nightly.20261123...v3.2.0-nightly.20261216) 包含其他分支和文档提交。
+
+- 已实现关闭请求合并、关闭前释放桌面单实例资源、Windows 应用菜单更新调度、WebView2 可选系统账户登录、Linux WebKit 背景透明度和 macOS 部分材质选择。
+- 已接入 Windows 末窗口退出策略、窗口销毁等待、托盘提示长度保护和自定义问题对话框图标。Linux 增加 Flatpak NVIDIA 驱动检测、无会话总线通知降级与 CLI hicolor 多尺寸打包。CLI 更新支持 stable 和 prerelease 渠道。原生界面、设备和实际安装包尚未验证。
+- 运行 `dotnet fsi scripts/check-wails-baseline.fsx` 核对 GitHub 与 npm，退出码 2 表示仅取得标签。运行 `dotnet fsi scripts/check-dependencies.fsx` 查看候选依赖，跨主版本须单独评估。
+
 

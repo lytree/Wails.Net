@@ -111,6 +111,11 @@ internal sealed class ApplicationShutdownCoordinator
     public async Task RunAsync(CancellationToken cancellationToken)
     {
         _ctx.SetLifecycleState(ApplicationLifecycleState.Stopping);
+        if (_ctx.Options.SingleInstance)
+        {
+            try { _ctx.PlatformApp?.ReleaseSingleInstanceLock(); }
+            catch (Exception ex) { System.Diagnostics.Trace.TraceWarning("释放单实例锁失败：{0}", ex); }
+        }
 
         // 触发 IHostApplicationLifetime.ApplicationStopping：
         // 让用户代码可以通过 Lifetime.ApplicationStopping.Register(...) 接入标准关闭钩子。
@@ -144,7 +149,7 @@ internal sealed class ApplicationShutdownCoordinator
         // 关闭 Streams 管理器：拒绝后续预留、清空会话、停止清扫器。
         _ctx.Streams.Dispose();
 
-        CloseWindows();
+        await CloseWindowsAsync(ct).ConfigureAwait(false);
 
         await StopTransportAsync(ct).ConfigureAwait(false);
         await StopAssetServerAsync(ct).ConfigureAwait(false);
@@ -166,6 +171,33 @@ internal sealed class ApplicationShutdownCoordinator
         catch
         {
             // PostShutdown 中的异常不应中断已完成的关闭流程。
+        }
+    }
+
+    private async Task CloseWindowsAsync(CancellationToken ct)
+    {
+        var platform = _ctx.PlatformApp;
+        if (_ctx.Windows is not { Count: > 0 }) return;
+        if (platform is null || platform.IsOnMainThread())
+        {
+            CloseWindows();
+            return;
+        }
+
+        // 先在原生线程完成销毁，再释放窗口依赖的传输层。消息循环已退出时限制等待时间。
+        var closed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        try
+        {
+            platform.DispatchOnMainThread(() =>
+            {
+                try { CloseWindows(); closed.TrySetResult(); }
+                catch (Exception ex) { closed.TrySetException(ex); }
+            });
+            await closed.Task.WaitAsync(TimeSpan.FromSeconds(5), ct).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Trace.TraceWarning("窗口关闭调度未完成：{0}", ex.Message);
         }
     }
 

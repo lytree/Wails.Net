@@ -138,8 +138,7 @@ public sealed class CommandDispatcher
             // 兼容模式（Compatibility）下保留旧行为（向后兼容）；Strict 强制最小权限姿态。
             if (_permissionManager is not null && _permissionManager.IsStrict)
             {
-                var hasSecurityDeclaration = entry.Security is not null || entry.RequiredCapabilities.Count > 0;
-                if (!hasSecurityDeclaration)
+                if (!entry.HasSecurityDeclaration)
                 {
                     _logger?.LogWarning("权限拒绝（Strict 无声明）: 命令 {Method}", request.Method);
                     return new InvokeResponse(request.Id, false, null,
@@ -178,7 +177,7 @@ public sealed class CommandDispatcher
                 // 实现 IScopeParameter 的 Options 类的 Scope 提取应由源生成器扩展生成 ScopeExtractor，
                 // 不再通过运行时反射枚举参数（遵循 AGENTS.md §3.4）。
                 var scopeValues = ExtractScopeValues(entry, request.Parameters);
-                if (scopeValues.Count > 0 && !_permissionManager.ValidateScopes(scopeValues))
+                if (scopeValues.Count > 0 && !_permissionManager.ValidateScopes(scopeValues, ctx.WindowName, ctx.Origin))
                 {
                     _logger?.LogWarning("Scope 拒绝: 命令 {Method}", request.Method);
                     return new InvokeResponse(request.Id, false, null, $"Scope denied: {request.Method}");

@@ -35,7 +35,7 @@ namespace Wails.Net.Application.Transport;
 /// 重复事件回调。仅当 NativeIpcTransport 未注册或无窗口时，回退到 ExecJS 路径。
 /// </para>
 /// </summary>
-public sealed class EventIPCTransport : IWailsEventListener
+public sealed class EventIPCTransport : IAsyncWailsEventListener
 {
     /// <summary>
     /// JSON 序列化选项，使用驼峰命名以匹配前端 JS 习惯。
@@ -106,6 +106,10 @@ public sealed class EventIPCTransport : IWailsEventListener
     /// 使前端可识别事件发起方并据此过滤或显示。</param>
     /// <param name="targetWindowId">定向目标窗口 ID（OPT-EVENT-002）；null 表示广播。</param>
     public void NotifyEvent(string eventName, object? data, uint? senderWindowId = null, uint? targetWindowId = null)
+        => NotifyEventAsync(eventName, data, senderWindowId, targetWindowId).AsTask().GetAwaiter().GetResult();
+
+    /// <inheritdoc />
+    public async ValueTask NotifyEventAsync(string eventName, object? data, uint? senderWindowId = null, uint? targetWindowId = null)
     {
         if (string.IsNullOrEmpty(eventName))
         {
@@ -200,11 +204,11 @@ public sealed class EventIPCTransport : IWailsEventListener
 
             // WebviewWindow.ExecJS 内部会调用平台实现的 ExecuteScriptAsync。
             // 投递失败（窗口已关闭、已释放）由队列消费者捕获并记录日志，不影响其他窗口。
-            _eventQueue.Enqueue(target.ID, () =>
+            await _eventQueue.EnqueueAsync(target.ID, () =>
             {
                 target.ExecJS(js);
                 return Task.CompletedTask;
-            });
+            }).ConfigureAwait(false);
         }
     }
 

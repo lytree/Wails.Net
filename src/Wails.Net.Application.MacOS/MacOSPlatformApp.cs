@@ -250,6 +250,7 @@ public sealed class MacOSPlatformApp : IPlatformApp
             menu = BuildDefaultApplicationMenu();
         }
 
+        menu.UpdateDispatcher = DispatchOnMainThread;
         var macMenu = new MacOSMenu(menu);
         if (macMenu.NativeMenu is { } native)
         {
@@ -1099,6 +1100,8 @@ public sealed class MacOSPlatformApp : IPlatformApp
     /// <summary>
     /// 清理单实例资源。
     /// </summary>
+    public void ReleaseSingleInstanceLock() => ReleaseSingleInstanceResources();
+
     private void ReleaseSingleInstanceResources()
     {
         try

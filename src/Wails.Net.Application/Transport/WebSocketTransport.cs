@@ -486,6 +486,7 @@ public class WebSocketTransport : ITransport, IWailsEventListener, IAssetServerT
             // R2-3：先释放 dispatcher（不再接受新的派发），再等待 mailbox 排空。
             if (_dispatchers.TryRemove(clientId, out var d))
             {
+                await d.DrainAsync().ConfigureAwait(false);
                 d.Dispose();
             }
             await _broadcaster.RemoveClientAsync(clientId);
@@ -806,9 +807,25 @@ public class WebSocketTransport : ITransport, IWailsEventListener, IAssetServerT
     /// <returns>可用的端口号。</returns>
     private static int FindAvailablePort(int startPort)
     {
+        // Windows 上连接未监听的 localhost 端口可能触发多次重试。
+        // 一次读取监听快照，仅在平台无法提供快照时回退到连接检查。
+        HashSet<int>? occupied = null;
+        try
+        {
+            occupied = System.Net.NetworkInformation.IPGlobalProperties.GetIPGlobalProperties()
+                .GetActiveTcpListeners()
+                .Where(ep => IPAddress.IsLoopback(ep.Address) || ep.Address.Equals(IPAddress.Any)
+                    || ep.Address.Equals(IPAddress.IPv6Any))
+                .Select(ep => ep.Port).ToHashSet();
+        }
+        catch (Exception ex) when (ex is System.Net.NetworkInformation.NetworkInformationException
+            or PlatformNotSupportedException or System.Net.Sockets.SocketException)
+        {
+            System.Diagnostics.Trace.TraceInformation("无法读取 TCP 监听列表：{0}", ex.Message);
+        }
         for (var port = startPort; port < startPort + 1000; port++)
         {
-            if (!IsPortInUse(port))
+            if (!(occupied?.Contains(port) ?? IsPortInUse(port)))
             {
                 return port;
             }

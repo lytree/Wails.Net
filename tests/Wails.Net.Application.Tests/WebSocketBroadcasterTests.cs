@@ -18,6 +18,7 @@ public sealed class WebSocketBroadcasterTests
     private sealed class TestWebSocket : WebSocket
     {
         private WebSocketState _state = WebSocketState.Open;
+        internal bool IgnoreClose { get; init; }
         private readonly List<byte[]> _receivedMessages = new();
 
         public override WebSocketCloseStatus? CloseStatus => null;
@@ -28,6 +29,7 @@ public sealed class WebSocketBroadcasterTests
 
         public override Task CloseAsync(WebSocketCloseStatus closeStatus, string? statusDescription, CancellationToken cancellationToken)
         {
+            if (IgnoreClose) return Task.Delay(Timeout.Infinite, cancellationToken);
             _state = WebSocketState.Closed;
             return Task.CompletedTask;
         }
@@ -181,6 +183,15 @@ public sealed class WebSocketBroadcasterTests
         var json = System.Text.Encoding.UTF8.GetString(client.ReceivedMessages[0]);
         var message = JsonSerializer.Deserialize<JsonElement>(json);
         await Assert.That(message.GetProperty("data").ValueKind).IsEqualTo(JsonValueKind.Null);
+    }
+
+    [Test]
+    public async Task StopAsync_UnresponsiveClient_BoundsHandshake()
+    {
+        var broadcaster = new WebSocketBroadcaster();
+        broadcaster.AddClient(new TestWebSocket { IgnoreClose = true });
+        await broadcaster.StopAsync().WaitAsync(TimeSpan.FromSeconds(6));
+        await Assert.That(broadcaster.ClientCount).IsEqualTo(0);
     }
 
     [Test]

@@ -1,0 +1,19 @@
+name: Upstream version review
+on:
+  schedule:
+    - cron: '30 2 * * 1'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  versions:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+      - name: Check dependencies
+        run: dotnet fsi scripts/check-dependencies.fsx
+      - name: Check Wails releases
+        run: dotnet fsi scripts/check-wails-baseline.fsx

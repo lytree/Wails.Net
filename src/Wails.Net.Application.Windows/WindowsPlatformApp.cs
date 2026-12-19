@@ -164,6 +164,9 @@ public sealed class WindowsPlatformApp : IPlatformApp
     /// </summary>
     private SafeFileHandle? _singleInstanceMutex;
 
+    /// <inheritdoc />
+    public void ReleaseSingleInstanceLock() => Interlocked.Exchange(ref _singleInstanceMutex, null)?.Dispose();
+
     /// <summary>
     /// 当前应用实例（静态引用），供 WndProc 回调访问队列。
     /// </summary>
@@ -387,6 +390,7 @@ public sealed class WindowsPlatformApp : IPlatformApp
     /// <inheritdoc />
     public void Destroy()
     {
+        ReleaseSingleInstanceLock();
         // 停止系统级事件监听器。
         _systemEventWatcher?.Dispose();
         _systemEventWatcher = null;
@@ -428,6 +432,7 @@ public sealed class WindowsPlatformApp : IPlatformApp
         }
 
         // 创建 Win32 菜单实现并构建原生菜单。
+        menu.UpdateDispatcher = DispatchOnMainThread;
         _applicationMenu = new Win32Menu(menu);
 
         // 菜单可在运行时增删改（Menu.Append/Remove/Update）；结构变化后需要重新
@@ -569,7 +574,6 @@ public sealed class WindowsPlatformApp : IPlatformApp
         }
 
         // 将 Action 入队，通过 PostMessageW 投递 WM_APP+2 到主线程消息循环。
-        _actionQueue.Enqueue(action);
         var hwnd = GetMainThreadHwnd();
         if (hwnd.IsNull)
         {
@@ -586,6 +590,7 @@ public sealed class WindowsPlatformApp : IPlatformApp
             return;
         }
 
+        _actionQueue.Enqueue(action);
         PInvoke.PostMessage(hwnd, WmAppDispatchAction, default, default);
     }
 
@@ -667,7 +672,8 @@ public sealed class WindowsPlatformApp : IPlatformApp
 
         if (options.Style == DialogStyle.Question && options.Buttons.Count > 0)
         {
-            if (Win32TaskDialog.TryShow(options, out var taskDialogIndex))
+            if (Win32TaskDialog.TryShow(options, out var taskDialogIndex,
+                _windowsOptions?.DisableIcon == true ? default : _appIconCache.Current))
             {
                 options.InvokeButtonCallback(taskDialogIndex);
                 return Task.FromResult(taskDialogIndex);

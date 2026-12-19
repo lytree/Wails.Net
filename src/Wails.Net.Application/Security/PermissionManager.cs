@@ -227,7 +227,7 @@ public sealed class PermissionManager
     /// </summary>
     /// <returns>已声明权限的只读字典。</returns>
     public IReadOnlyDictionary<string, string> GetDeclaredPermissions()
-        => new Dictionary<string, string>(_declaredPermissions, StringComparer.OrdinalIgnoreCase);
+        => new SortedDictionary<string, string>(_declaredPermissions, StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
     /// 获取所有已声明权限的标识集合（R3-A.3 CapabilityManifestValidator 使用）。
@@ -669,12 +669,17 @@ public sealed class PermissionManager
     /// <param name="scopeValues">待校验的 (权限标识, 值) 对列表。</param>
     /// <returns>全部通过返回 true，任一不通过返回 false。</returns>
     public bool ValidateScopes(IEnumerable<(string PermissionId, string Value)> scopeValues)
+        => ValidateScopes(scopeValues, null, null);
+
+    /// <summary>使用与命令授权一致的窗口和来源上下文校验参数作用域。</summary>
+    public bool ValidateScopes(IEnumerable<(string PermissionId, string Value)> scopeValues,
+        string? windowName, string? origin)
     {
         if (!Enabled) return true;
 
         foreach (var (permissionId, value) in scopeValues)
         {
-            if (!IsGranted(permissionId))
+            if (!IsGranted(permissionId, windowName, origin))
             {
                 _logger?.LogWarning("Scope 校验失败：权限 {Permission} 未授权", permissionId);
                 return false;
@@ -682,7 +687,7 @@ public sealed class PermissionManager
             var scope = GetScope(permissionId);
             if (scope is not null && !scope.Allows(value))
             {
-                _logger?.LogWarning("Scope 校验失败：值 {Value} 不在权限 {Permission} 的允许范围内", value, permissionId);
+                _logger?.LogWarning("Scope 校验失败：参数不在权限 {Permission} 的允许范围内", permissionId);
                 return false;
             }
         }

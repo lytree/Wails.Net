@@ -12,6 +12,20 @@ namespace Wails.Net.Application.Tests.Transport;
 [NotInParallel]
 public sealed class PerWindowEventQueueTests
 {
+    [Test]
+    public async Task EnqueueAsync_FullQueue_WaitsWithoutBlockingCaller()
+    {
+        var queue = new PerWindowEventQueue(1);
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await queue.EnqueueAsync(1, () => gate.Task);
+        var pending = queue.EnqueueAsync(1, () => Task.CompletedTask);
+        var blocked = !pending.IsCompleted;
+        gate.SetResult();
+        await pending;
+        await queue.CloseAllAsync();
+        await Assert.That(blocked).IsTrue();
+    }
+
     private static async Task WaitUntilAsync(Func<bool> predicate, int timeoutMs = 5000)
     {
         var deadline = Environment.TickCount64 + timeoutMs;

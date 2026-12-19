@@ -552,6 +552,14 @@ public sealed class Win32SystemTray : ISystemTrayImpl, IDisposable
         Shell_NotifyIconW(NimDelete, ref data);
     }
 
+    private static string TruncateTooltip(string value)
+    {
+        if (value.Length < TipBufferLength) return value;
+        // 为结尾空字符留位，同时避免截断 UTF-16 代理对。
+        var end = TipBufferLength - 1;
+        return value[..(char.IsHighSurrogate(value[end - 1]) ? end - 1 : end)];
+    }
+
     /// <summary>
     /// 创建并填充 NOTIFYICONDATAW 结构。
     /// hIcon 使用当前主题对应的「生效图标」，而非固定句柄。
@@ -566,7 +574,7 @@ public sealed class Win32SystemTray : ISystemTrayImpl, IDisposable
             uFlags = NifMessage | NifIcon | NifTip,
             uCallbackMessage = WmTrayCallback,
             hIcon = (IntPtr)GetEffectiveIcon(),
-            szTip = _tooltip ?? string.Empty,
+            szTip = TruncateTooltip(_tooltip),
         };
 
         return data;

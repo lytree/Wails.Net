@@ -534,6 +534,10 @@ public sealed partial class LinuxWebviewWindow : IWebviewWindowImpl, IDisposable
     private void CreateWebView()
     {
         _webView = WebView.New();
+        if (_options.BackgroundType is { } backgroundType)
+        {
+            SetBackgroundType(backgroundType);
+        }
 
         // 创建垂直 Box 作为主容器，菜单栏在顶部，WebView 填充剩余空间。
         _mainBox = Box.New(Orientation.Vertical, 0);

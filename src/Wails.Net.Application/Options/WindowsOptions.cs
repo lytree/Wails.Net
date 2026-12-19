@@ -7,6 +7,9 @@ namespace Wails.Net.Application.Options;
 /// </summary>
 public class WindowsOptions
 {
+    /// <summary>允许 WebView2 使用系统主账户单点登录，默认关闭。对应 Wails v3 application_options.go。</summary>
+    public bool AllowSingleSignOnUsingOSPrimaryAccount { get; set; }
+
     /// <summary>
     /// WebView2 用户数据目录路径（Cookie、缓存、LocalStorage 等）。
     /// 对应 Wails v3 Go 版本 <c>WindowsOptions.WebviewUserDataPath</c>。

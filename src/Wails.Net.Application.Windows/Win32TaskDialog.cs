@@ -205,6 +205,9 @@ internal static class Win32TaskDialog
     /// <param name="buttonIndex">被点击按钮的索引；取消且未定义取消按钮时为 -1。</param>
     /// <returns>成功显示并返回结果时为 true；comctl32 v6 不可用或调用失败时返回 false（调用方应回退 MessageBox）。</returns>
     internal static bool TryShow(MessageDialogOptions options, out int buttonIndex)
+        => TryShow(options, out buttonIndex, default);
+
+    internal static bool TryShow(MessageDialogOptions options, out int buttonIndex, HICON icon)
     {
         buttonIndex = -1;
         if (options.Buttons.Count == 0)
@@ -262,6 +265,11 @@ internal static class Win32TaskDialog
                     pfCallback = s_callback,
                 };
 
+                if (!icon.IsNull)
+                {
+                    config.dwFlags |= TASKDIALOG_FLAGS.TDF_USE_HICON_MAIN;
+                    config.Anonymous1.hMainIcon = icon;
+                }
                 var result = PInvoke.TaskDialogIndirect(in config, out var resultId, out _, out _);
                 if (result.Failed)
                 {

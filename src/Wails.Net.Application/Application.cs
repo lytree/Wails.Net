@@ -84,6 +84,9 @@ public partial class Application
     /// 是否正在运行。
     /// </summary>
     private volatile bool _isRunning;
+    private readonly object _shutdownGate = new();
+    private TaskCompletionSource? _shutdownCompletion;
+    private readonly AsyncLocal<bool> _insideShutdown = new();
 
     /// <summary>
     /// Run 之前投递的主线程任务队列（Wails v3.1.0 #6287，RH-HOST-02 抽出）。
@@ -351,7 +354,11 @@ public partial class Application
         // 单实例检查
         SetupSingleInstance();
 
-        _isRunning = true;
+        lock (_shutdownGate)
+        {
+            _shutdownCompletion = null;
+            _isRunning = true;
+        }
         LifecycleState = Hosting.ApplicationLifecycleState.Starting;
         _logger?.LogInformation("应用启动开始：{AppName}", _options.Name);
 
@@ -481,11 +488,36 @@ public partial class Application
     /// <param name="cancellationToken">取消令牌。宿主关闭超时或用户主动取消时触发。</param>
     public virtual async Task ShutdownAsync(CancellationToken cancellationToken)
     {
-        if (!_isRunning)
+        // 回调内再次 Quit 不能等待自身，其他调用方共享首次请求的结果。
+        if (_insideShutdown.Value) return;
+        TaskCompletionSource? owner = null;
+        Task completion;
+        lock (_shutdownGate)
         {
-            return;
+            if (_shutdownCompletion is null)
+            {
+                if (!_isRunning) return;
+                _shutdownCompletion = owner = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            }
+            completion = _shutdownCompletion.Task;
         }
+        if (owner is not null)
+        {
+            _insideShutdown.Value = true;
+            try
+            {
+                await ShutdownCoreAsync(cancellationToken).ConfigureAwait(false);
+                owner.SetResult();
+            }
+            catch (OperationCanceledException ex) { owner.SetCanceled(ex.CancellationToken); }
+            catch (Exception ex) { owner.SetException(ex); }
+            finally { _insideShutdown.Value = false; }
+        }
+        await completion.ConfigureAwait(false);
+    }
 
+    private async Task ShutdownCoreAsync(CancellationToken cancellationToken)
+    {
         // RH-HOST-02：关闭顺序整体下沉到 ApplicationShutdownCoordinator。
         // 上下文在调用点按当前字段快照构建，协调器不反向依赖 Application 实例，关闭顺序可独立测试。
         _logger?.LogInformation("应用关闭开始：窗口数={WindowCount} 插件数={PluginCount}",

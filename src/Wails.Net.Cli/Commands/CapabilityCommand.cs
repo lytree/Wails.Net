@@ -33,6 +33,34 @@ internal sealed class CapabilityCommand : CliCommandBase
         command.Subcommands.Add(CreateInitCommand());
         command.Subcommands.Add(CreateListCommand());
         command.Subcommands.Add(CreateValidateCommand());
+        var directory = new Argument<DirectoryInfo>("directory");
+        var audit = new Command("audit", "审计能力目录中的权限、窗口和平台声明");
+        var manifests = new Option<DirectoryInfo?>("--manifests") { Description = "外部插件权限清单目录" };
+        audit.Options.Add(manifests);
+        audit.Arguments.Add(directory);
+        audit.Action = AsyncAction.Create((parseResult, _) =>
+        {
+            var path = parseResult.GetValue(directory)!;
+            if (!path.Exists)
+            {
+                Error($"目录不存在：{path.FullName}");
+                return Task.FromResult(1);
+            }
+            var manifestDir = parseResult.GetValue(manifests);
+            if (manifestDir is { Exists: false })
+            {
+                Error($"清单目录不存在：{manifestDir.FullName}");
+                return Task.FromResult(1);
+            }
+            var known = Check.CapabilityChecker.LoadKnownPermissions(manifestDir?.FullName).Permissions;
+            var result = Check.CapabilityChecker.CheckDirectory(path.FullName, known.Count == 0 ? null : known);
+            if (known.Count == 0) Warn("没有注册插件清单，仅检查声明格式");
+            foreach (var warning in result.Warnings) Warn(warning);
+            foreach (var error in result.Errors) Error(error);
+            Info($"检查 {result.FileCount} 个文件，{result.PermissionCount} 个权限");
+            return Task.FromResult(result.Success ? 0 : 1);
+        });
+        command.Subcommands.Add(audit);
 
         return command;
     }

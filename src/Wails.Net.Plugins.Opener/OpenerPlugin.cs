@@ -270,7 +270,7 @@ public class OpenerPlugin : IPlugin
                 var psi = new ProcessStartInfo
                 {
                     FileName = target,
-                    Arguments = $"\"{path}\"",
+                    ArgumentList = { path },
                     UseShellExecute = false,
                     CreateNoWindow = true,
                 };

@@ -460,6 +460,14 @@ public sealed class MacOSWebviewWindow : IWebviewWindowImpl
                 BlendingMode = NSVisualEffectBlendingMode.BehindWindow,
                 State = NSVisualEffectState.Active,
             };
+            effectView.Material = (_macWindowOptions?.BackdropMaterial ?? macOptions.BackdropMaterial) switch
+            {
+                MacBackdropMaterial.Sidebar => NSVisualEffectMaterial.Sidebar,
+                MacBackdropMaterial.Menu => NSVisualEffectMaterial.Menu,
+                MacBackdropMaterial.Titlebar => NSVisualEffectMaterial.Titlebar,
+                MacBackdropMaterial.Popover => NSVisualEffectMaterial.Popover,
+                _ => effectView.Material,
+            };
             _window.ContentView.AddSubview(effectView, NSWindowOrderingMode.Below, null);
             _webView.SetValueForKey(NSObject.FromObject(false), new NSString("drawsBackground"));
         }
@@ -784,7 +792,7 @@ public sealed class MacOSWebviewWindow : IWebviewWindowImpl
     {
 #if MACOS
         // 外观层已派发 WindowClosing；同步到达的 windowShouldClose 由核心层直接放行。
-        _window?.Close();
+        MacOSPlatformApp.DispatchOnMainThreadSync(() => _window?.Close());
 #endif
     }
 

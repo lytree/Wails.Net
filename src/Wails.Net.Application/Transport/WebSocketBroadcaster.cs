@@ -337,10 +337,13 @@ public class WebSocketBroadcaster
         _clientWindowIds.Clear();
 
         // 先进行正常关闭握手，让前端感知到 graceful shutdown。
-        var closeTasks = snapshot.Select(m => m.CloseSocketAsync(cancellationToken));
+        // 对端可能不回应关闭帧，不能让单个客户端无限延迟宿主退出。
+        using var handshake = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        handshake.CancelAfter(ShutdownDrainTimeout);
+        var closeTasks = snapshot.Select(m => m.CloseSocketAsync(handshake.Token));
         try
         {
-            await Task.WhenAll(closeTasks).WaitAsync(cancellationToken).ConfigureAwait(false);
+            await Task.WhenAll(closeTasks).WaitAsync(handshake.Token).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {

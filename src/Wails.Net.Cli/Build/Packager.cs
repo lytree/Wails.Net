@@ -3,6 +3,7 @@ using System.IO.Compression;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
+using SkiaSharp;
 using Wails.Net.Cli.Config;
 
 namespace Wails.Net.Cli.Build;
@@ -667,9 +668,9 @@ SectionEnd
             var desktopPath = Path.Combine(appDir, $"{options.AppName}.desktop");
             await File.WriteAllTextAsync(desktopPath, GenerateDesktopFile(options.AppName));
 
-            // 创建图标（1x1 透明 PNG 占位符）
             var iconPath = Path.Combine(appDir, $"{options.AppName}.png");
-            await File.WriteAllBytesAsync(iconPath, MinimalPngIcon);
+            await WriteLinuxIconsAsync(appDir, options);
+            File.Copy(LinuxIconPath(appDir, options.AppName, 256), iconPath);
 
             // 运行 appimagetool
             var (exitCode, output) = await RunProcessAsync(appimagetool, appDir, Path.GetFullPath(outputPath));
@@ -786,10 +787,7 @@ Terminal=false
                 Path.Combine(applicationsDir, $"{options.AppName}.desktop"),
                 GenerateDesktopFile(options.AppName));
 
-            // 图标（占位）
-            var iconDir = Path.Combine(pkgDir, "usr", "share", "icons", "hicolor", "256x256", "apps");
-            Directory.CreateDirectory(iconDir);
-            await File.WriteAllBytesAsync(Path.Combine(iconDir, $"{options.AppName}.png"), MinimalPngIcon);
+            await WriteLinuxIconsAsync(pkgDir, options);
 
             // 调用 dpkg-deb --build
             var (exitCode, output) = await RunProcessAsync(dpkgDeb, "--build", pkgDir, Path.GetFullPath(outputPath));
@@ -849,6 +847,7 @@ Terminal=false
             await File.WriteAllTextAsync(
                 Path.Combine(sourcesDir, $"{options.AppName}.desktop"),
                 GenerateDesktopFile(options.AppName));
+            await WriteLinuxIconsAsync(sourcesDir, options);
 
             // 生成 .spec 文件
             var specPath = Path.Combine(topDir, "SPECS", $"{options.AppName}.spec");
@@ -947,10 +946,12 @@ Requires:       gtk4, webkitgtk6.0
 %install
 install -D -m 0755 %{_sourcedir}/{{exeName}} %{buildroot}/usr/bin/{{exeName}}
 install -D -m 0644 %{_sourcedir}/{{appName}}.desktop %{buildroot}/usr/share/applications/{{appName}}.desktop
+cp -r %{_sourcedir}/usr/share/icons %{buildroot}/usr/share/
 
 %files
 /usr/bin/{{exeName}}
 /usr/share/applications/{{appName}}.desktop
+/usr/share/icons/hicolor/*/apps/{{appName}}.png
 """;
     }
 
@@ -1087,6 +1088,31 @@ install -D -m 0644 %{_sourcedir}/{{appName}}.desktop %{buildroot}/usr/share/appl
         catch (Exception ex)
         {
             return (-1, ex.Message);
+        }
+    }
+
+    private static string LinuxIconPath(string root, string name, int size) =>
+        Path.Combine(root, "usr", "share", "icons", "hicolor", $"{size}x{size}", "apps", $"{name}.png");
+
+    private static async Task WriteLinuxIconsAsync(string root, PackageOptions options)
+    {
+        using var bitmap = string.IsNullOrWhiteSpace(options.IconPath) ? null :
+            SKBitmap.Decode(options.IconPath) ?? throw new InvalidDataException($"无法解码应用图标 {options.IconPath}");
+        foreach (var size in new[] { 16, 24, 32, 48, 64, 128, 256, 512 })
+        {
+            if (bitmap is null && size != 256) continue;
+            var path = LinuxIconPath(root, options.AppName, size);
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            if (bitmap is null)
+            {
+                await File.WriteAllBytesAsync(path, MinimalPngIcon);
+                continue;
+            }
+            using var resized = bitmap.Resize(new SKImageInfo(size, size), new SKSamplingOptions(SKFilterMode.Linear))
+                ?? throw new InvalidDataException($"无法缩放图标到 {size}px");
+            using var image = SKImage.FromBitmap(resized);
+            using var data = image.Encode(SKEncodedImageFormat.Png, 100);
+            await File.WriteAllBytesAsync(path, data.ToArray());
         }
     }
 

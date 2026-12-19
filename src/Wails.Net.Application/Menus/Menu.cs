@@ -72,6 +72,7 @@ public class Menu
     /// </summary>
     [JsonIgnore]
     public IMenuImpl? Impl { get; internal set; }
+    internal Action<Action>? UpdateDispatcher { get; set; }
 
     /// <summary>
     /// 所属父菜单（容器）。顶层菜单为 null。
@@ -373,6 +374,19 @@ public class Menu
     /// </para>
     /// </summary>
     public void Update()
+    {
+        for (Menu? node = this; node is not null; node = node.Parent)
+        {
+            if (node.UpdateDispatcher is { } dispatch)
+            {
+                dispatch(UpdateCore);
+                return;
+            }
+        }
+        UpdateCore();
+    }
+
+    private void UpdateCore()
     {
         // macOS/Linux 的嵌套子菜单没有独立实现，需上溯到根实现才能触发整树重建。
         var impl = OwningImpl;

@@ -8,7 +8,7 @@
 ## 1. 项目背景
 
 - **项目**：Wails.Net — Wails v3 (Go) 的 .NET 10 移植实现
-- **参考版本**：`wails v3.1.0`（2026-11-01 weekly；2026-10-26 的 `v3.0.0` GA 之后首个 minor 版本，`v3.2.0-nightly.*` 为预发布不作基线；**2026-11-30 复核仍为最新正式版，无 `v3.1.x` hotfix；最新 nightly 仍为 `v3.2.0-nightly.20261123`，11-24 起 7 天未更新**；差异与待实现项见 `docs/development/wails-v3-beta-comparison.md` §11–§15，复核日志见 §13.5、§14 与 §15）
+- **参考版本**：Wails `v3.1.0`（2026-12-19 复核），差异跟踪见 §16。
 - **参考范围**：**仅以 Wails v3 作为唯一上游参考实现**，不引入其他桌面框架作为对比基线或设计来源
 - **目标平台**：Windows、Linux、macOS、Android（macOS 已实现 `Wails.Net.Application.MacOS`：`#if MACOS` 分支为完整 AppKit + WKWebView 实现，`#else` 分支降级到 ServerMode；`cake.cs` 的 `Dist-MacOS` 目标在 macOS 主机产出 `.app` + `.zip` + `.dmg`；iOS 暂不实现）
 - **实施计划**：见 [`docs/architecture/optimization-roadmap.md`](docs/architecture/optimization-roadmap.md)（三条主线优化目标、任务拆解与验收）与 [`docs/README.md`](docs/README.md)（全库文档索引）
@@ -18,19 +18,19 @@
 | 领域 | 选型 | 说明 |
 |------|------|------|
 | 运行时 | .NET 10 (net10.0) | 不支持早期版本 |
-| **宿主** | Microsoft.Extensions.Hosting 10.0.15 | Generic Host 管理生命周期 |
-| **DI** | Microsoft.Extensions.DependencyInjection 10.0.15 | 依赖注入容器 |
-| **配置** | Microsoft.Extensions.Configuration 10.0.15 | appsettings.json 配置 |
-| **选项** | Microsoft.Extensions.Options 10.0.15 | IOptions\<T\> 强类型配置 |
-| **日志** | Microsoft.Extensions.Logging 10.0.15 | ILogger\<T\> 日志抽象 |
-| Windows Webview | Microsoft.Web.WebView2 1.0.4314.35 | WebView2 Runtime |
-| Win32 互操作 | Microsoft.Windows.CsWin32 0.3.371 | 源生成器，**禁止使用 PInvoke.\*** |
+| **宿主** | Microsoft.Extensions.Hosting 10.0.16 | Generic Host 管理生命周期 |
+| **DI** | Microsoft.Extensions.DependencyInjection 10.0.16 | 依赖注入容器 |
+| **配置** | Microsoft.Extensions.Configuration 10.0.16 | appsettings.json 配置 |
+| **选项** | Microsoft.Extensions.Options 10.0.16 | IOptions\<T\> 强类型配置 |
+| **日志** | Microsoft.Extensions.Logging 10.0.16 | ILogger\<T\> 日志抽象 |
+| Windows Webview | Microsoft.Web.WebView2 1.0.4402.50 | WebView2 Runtime |
+| Win32 互操作 | Microsoft.Windows.CsWin32 0.3.382 | 源生成器，**禁止使用 PInvoke.\*** |
 | Linux GTK | GirCore 0.8.1 | **禁止使用 Xamarin.Forms、GtkSharp** |
 | Android 工作负载 | `android` 36.1.43 | .NET Android SDK，**禁止引入 MAUI Controls** |
 | Android Webview | Android.Webkit.WebView | 通过 .NET Android 互操作直接调用 |
 | Android TFM | `net10.0-android36.0`（`SupportedOSPlatformVersion=24`） | 最低 API Level 24（Android 7.0），使用已安装的 .NET Android SDK 平台版本 |
-| CLI 解析 | System.CommandLine 2.0.15 | **禁止使用 McMaster.Extensions.CommandLineUtils** |
-| 测试框架 | TUnit 1.83.8 | **禁止使用 MSTest/xUnit/NUnit** |
+| CLI 解析 | System.CommandLine 2.0.16 | **禁止使用 McMaster.Extensions.CommandLineUtils** |
+| 测试框架 | TUnit 1.95.7 | **禁止使用 MSTest/xUnit/NUnit** |
 | 脚本语言 | F# (.fsx) | **严禁使用 Python (.py)** |
 
 ### 1.1.1 架构策略(必须遵守)
@@ -42,8 +42,8 @@
 - **Plugin/Security/Capability** → **Wails.Net 自研能力模型**（插件契约与 Wails v3 对齐，权限模型、Capability 声明、Scope 校验由本项目自主设计，不依赖外部框架）
 
 > **参考基线（2026-11-30 复核）**：
-> - Wails v3 = `v3.1.0`（2026-11-01 weekly；`v3.0.0` → `v3.1.0` 差异见对比文档 §12；2026-11-30 复核无新正式版、无 `v3.1.x` hotfix、`v3/` 生产代码零变更，基线不变，复核记录见 §15）
-> - Wails v3 已进入 **周更发布节奏**：每周 bump minor（`v3.1.0`、`v3.2.0` …）、每日 `v3.x.0-nightly.YYYYMMDD` 预发布、hotfix 走 patch；`@wailsio/runtime` npm 版本与 Wails 发布版本号一致（当前 `3.1.0`）。基线维护时以 **最新 weekly/hotfix（不含 nightly）** 为准。**注意：nightly 实际节奏会中断**（2026-11-03 → 11-23 曾停 19 天；2026-11-24 → 11-30 又停 7 天），复核时只依据 GitHub Releases/Tags 实际值，不按"每日必有 nightly"预设结论
+> - 正式版 `v3.1.0`，跟踪 `v3.2.0-nightly.20261216`。
+> - minor 调整为双周发布，按 GitHub Releases/Tags 最新正式版与 hotfix 维护基准，nightly 仅跟踪。
 > - 上游差异确认详见 `docs/development/wails-v3-beta-comparison.md`（§1–§10 为 beta 时代历史结论，§11 为 GA 基线，§12 为 v3.1.0 基线，§13 为 2026-11-12 复核与 P2 补齐，§14 为 2026-11-24 复核，§15 为 2026-11-30 复核与源码面审计）与 `docs/comparison-with-wails-v3.md`（Wails.Net vs Wails v3 两方能力矩阵）
 
 ### 1.2 互操作策略
@@ -290,7 +290,7 @@ commands.MapCommand("camera.capture",
 
 ### 4.1 测试框架
 
-- **唯一允许**：TUnit 1.83.8
+- **唯一允许**：TUnit 1.95.7
 - 断言库：TUnit.Assertions
 - **断言必须 await**
 

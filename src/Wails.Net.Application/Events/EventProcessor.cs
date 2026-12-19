@@ -105,7 +105,7 @@ public class EventProcessor
     /// 监听器列表在派发时快照，避免长时间持锁与并发修改冲突。
     /// </summary>
     /// <param name="delivery">投递载荷。</param>
-    private Task DeliverFrontendEventAsync(FrontendEventDelivery delivery)
+    private async Task DeliverFrontendEventAsync(FrontendEventDelivery delivery)
     {
         List<IWailsEventListener>? snapshot;
         lock (_listenersLock)
@@ -117,7 +117,7 @@ public class EventProcessor
 
         if (snapshot is null)
         {
-            return Task.CompletedTask;
+            return;
         }
 
         foreach (var listener in snapshot)
@@ -126,7 +126,15 @@ public class EventProcessor
             {
                 // P1-2：将 senderWindowID 传递给传输层监听器，使前端可识别事件来源窗口。
                 // OPT-EVENT-002：定向事件透传 targetWindowID，传输层按目标过滤。
-                listener.NotifyEvent(delivery.Name, delivery.Data, delivery.SenderWindowId, delivery.TargetWindowId);
+                if (listener is IAsyncWailsEventListener asyncListener)
+                {
+                    await asyncListener.NotifyEventAsync(delivery.Name, delivery.Data,
+                        delivery.SenderWindowId, delivery.TargetWindowId).ConfigureAwait(false);
+                }
+                else
+                {
+                    listener.NotifyEvent(delivery.Name, delivery.Data, delivery.SenderWindowId, delivery.TargetWindowId);
+                }
             }
             catch
             {
@@ -135,7 +143,6 @@ public class EventProcessor
             }
         }
 
-        return Task.CompletedTask;
     }
 
     /// <summary>

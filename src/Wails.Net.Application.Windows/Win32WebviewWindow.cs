@@ -791,9 +791,13 @@ public sealed partial class Win32WebviewWindow : IWebviewWindowImpl, IDisposable
 
                 // 当所有窗口都关闭时，退出消息循环使应用退出。
                 // 对应 Wails v3 Go 版本中最后一个窗口关闭时调用 application.Quit() 的行为。
-                if (shouldQuit)
+                if (shouldQuit && ShouldExitAfterLastWindow())
                 {
-                    PInvoke.PostQuitMessage(0);
+                    // 关闭回调可创建替代窗口，退出前必须重新检查。
+                    lock (_instancesLock)
+                    {
+                        if (_instancesByHwnd.Count == 0) PInvoke.PostQuitMessage(0);
+                    }
                 }
 
                 break;
@@ -1132,10 +1136,8 @@ public sealed partial class Win32WebviewWindow : IWebviewWindowImpl, IDisposable
             return;
         }
 
-        PInvoke.GetWindowRect(_hwnd, out var rect);
-        var w = rect.right - rect.left;
-        var h = rect.bottom - rect.top;
-        PInvoke.MoveWindow(_hwnd, x, y, w, h, true);
+        PInvoke.SetWindowPos(_hwnd, default, x, y, 0, 0,
+            SET_WINDOW_POS_FLAGS.SWP_NOSIZE | SET_WINDOW_POS_FLAGS.SWP_NOZORDER | SET_WINDOW_POS_FLAGS.SWP_NOACTIVATE);
     }
 
     /// <inheritdoc />
@@ -1323,6 +1325,19 @@ public sealed partial class Win32WebviewWindow : IWebviewWindowImpl, IDisposable
         _controller = null;
         _webview = null;
         _environment = null;
+    }
+
+    private static bool ShouldExitAfterLastWindow()
+    {
+        var app = Application.Get();
+        if (app is null || app.LifecycleState == Hosting.ApplicationLifecycleState.Stopping) return true;
+        if (app.Options.DisableQuitOnLastWindowClosed) return false;
+        try { return app.ShouldQuit(); }
+        catch (Exception ex)
+        {
+            app.Logger?.LogWarning(ex, "最后窗口退出回调失败，保留消息循环");
+            return false;
+        }
     }
 
     /// <inheritdoc />

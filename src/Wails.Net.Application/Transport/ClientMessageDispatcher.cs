@@ -29,6 +29,24 @@ internal sealed class ClientMessageDispatcher
     private readonly WebSocketTransportMetrics _metrics;
     private readonly ILogger<ClientMessageDispatcher>? _logger;
     private int _disposed;
+    private readonly HashSet<Task> _pending = new();
+
+    private async Task ObserveAsync(Task task)
+    {
+        lock (_pending) _pending.Add(task);
+        try { await task.ConfigureAwait(false); }
+        catch (Exception ex) { _logger?.LogDebug(ex, "消息任务结束异常 clientId={ClientId}", _clientId); }
+        finally { lock (_pending) _pending.Remove(task); }
+    }
+
+    // 接收循环退出后不再派发新任务。慢调用不能无限阻塞连接释放。
+    internal async Task DrainAsync()
+    {
+        Task[] snapshot;
+        lock (_pending) snapshot = _pending.ToArray();
+        try { await Task.WhenAll(snapshot).WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false); }
+        catch (Exception ex) { _logger?.LogDebug(ex, "等待消息任务结束失败 clientId={ClientId}", _clientId); }
+    }
 
     /// <summary>
     /// 构造每连接消息分发器。
@@ -70,7 +88,7 @@ internal sealed class ClientMessageDispatcher
     /// <param name="message">控制消息。</param>
     public void DispatchControl(Message message)
     {
-        _ = Task.Run(async () =>
+        _ = ObserveAsync(Task.Run(async () =>
         {
             try
             {
@@ -81,7 +99,7 @@ internal sealed class ClientMessageDispatcher
                 _metrics.IncrementControlRejected();
                 _logger?.LogWarning(ex, "控制消息处理失败 clientId={ClientId} type={Type}", _clientId, message.Type);
             }
-        });
+        }));
     }
 
     /// <summary>
@@ -94,12 +112,12 @@ internal sealed class ClientMessageDispatcher
         if (!_callSlots.Wait(0))
         {
             _metrics.IncrementCallsRejected();
-            _ = SendConcurrencyLimitErrorAsync(message.Id);
+            _ = ObserveAsync(SendConcurrencyLimitErrorAsync(message.Id));
             return;
         }
 
         _metrics.IncrementCallsInFlight();
-        _ = Task.Run(async () =>
+        _ = ObserveAsync(Task.Run(async () =>
         {
             try
             {
@@ -122,7 +140,7 @@ internal sealed class ClientMessageDispatcher
                     // Dispatcher 已释放，忽略。
                 }
             }
-        });
+        }));
     }
 
     /// <summary>

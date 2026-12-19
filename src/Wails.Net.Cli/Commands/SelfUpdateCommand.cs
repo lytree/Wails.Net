@@ -27,13 +27,15 @@ internal sealed class SelfUpdateCommand : CliCommandBase
         };
 
         var command = new Command("update", "更新 Wails.Net CLI 到最新版本");
+        var channelOption = new Option<string?>("--channel") { Description = "更新渠道 stable 或 prerelease，默认沿用当前渠道" };
+        command.Options.Add(channelOption);
         command.Options.Add(versionOption);
 
         command.Action = AsyncAction.Create(async (parseResult, _) =>
         {
             var version = parseResult.GetValue(versionOption);
             var cmd = new SelfUpdateCommand();
-            return await cmd.ExecuteAsync(version);
+            return await cmd.ExecuteAsync(version, parseResult.GetValue(channelOption));
         });
 
         return command;
@@ -44,8 +46,13 @@ internal sealed class SelfUpdateCommand : CliCommandBase
     /// </summary>
     /// <param name="version">指定版本（可选）。</param>
     /// <returns>退出码。</returns>
-    internal async Task<int> ExecuteAsync(string? version)
+    internal async Task<int> ExecuteAsync(string? version, string? channel = null)
     {
+        if (channel is not (null or "stable" or "prerelease") || (channel is not null && !string.IsNullOrEmpty(version)))
+        {
+            Error("--channel 仅允许 stable 或 prerelease，且不能与 --version 同时指定");
+            return 1;
+        }
         var currentVersion = VersionCommand.GetCliVersion();
         Info($"当前版本: v{currentVersion}");
 
@@ -55,6 +62,10 @@ internal sealed class SelfUpdateCommand : CliCommandBase
         {
             args.Add("--version");
             args.Add(version);
+        }
+        else if (channel == "prerelease" || (channel is null && currentVersion.Contains('-')))
+        {
+            args.Add("--prerelease");
         }
 
         Info($"正在更新 {ToolPackageId}...");

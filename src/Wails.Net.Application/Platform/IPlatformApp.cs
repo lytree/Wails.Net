@@ -39,6 +39,9 @@ public interface IPlatformApp
     /// <returns>成功获取锁（首实例）返回 true，否则返回 false。</returns>
     bool AcquireSingleInstanceLock(string uniqueId) => true;
 
+    /// <summary>在关闭开始时释放单实例资源，对应 Wails v3 application.go。</summary>
+    void ReleaseSingleInstanceLock() { }
+
     /// <summary>
     /// 通知已运行的前一个实例：有新的实例尝试启动（携带命令行参数）。
     /// </summary>

@@ -298,6 +298,7 @@ public sealed class Win32Menu : IMenuImpl
         }
 
         _disposed = true;
+        _menu.UpdateDispatcher = null;
 
         // 释放本菜单树登记的命令映射，避免静态字典持有已销毁的 HMENU
         // （句柄值可能被系统复用，残留映射会让 CheckMenuItem 作用到错误的菜单上）。
