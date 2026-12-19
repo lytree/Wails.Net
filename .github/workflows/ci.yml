@@ -453,13 +453,10 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-nuget-
 
-      # 仓库无 global.json 时 dotnet 会选择镜像上最新的 SDK（11.x），其 macos 工作负载
-      # 不提供 net10.0-macos 目标包。固定到 10.0.1xx 后再安装工作负载。
-      - name: 固定 .NET SDK 10
-        run: echo '{"sdk":{"version":"10.0.100","rollForward":"latestFeature"}}' > global.json
-
+      # macos-latest 的 Xcode 26.6 无法使用 macOS SDK 27.3。
+      # 工作负载集 10.0.401 包含 macOS SDK 26.5.10318，与发版任务共用。
       - name: 安装 macOS 工作负载
-        run: dotnet workload install macos
+        run: dotnet workload install macos --version 10.0.401
 
       - name: 构建完整 macOS 平台实现
         run: dotnet build src/Wails.Net.Application.MacOS/Wails.Net.Application.MacOS.csproj -c Release -f net10.0-macos -p:SkipFrontendBuild=true
@@ -1025,11 +1022,8 @@ jobs:
       # Dist 流程的 PackTask 会对整个解决方案打包（含 net10.0-android TFM 工程），
       # 需 android 工作负载才能评估/打包 Android 工程，否则 NETSDK1147；
       # macos 工作负载提供 net10.0-macos 目标包与 AppKit 绑定。
-      - name: 固定 .NET SDK 10
-        run: echo '{"sdk":{"version":"10.0.100","rollForward":"latestFeature"}}' > global.json
-
       - name: 安装 Android 与 macOS 工作负载
-        run: dotnet workload install android macos
+        run: dotnet workload install android macos --version 10.0.401
 
       - name: 创建构建输出目录
         shell: bash
