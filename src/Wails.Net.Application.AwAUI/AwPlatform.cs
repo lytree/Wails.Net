@@ -26,7 +26,7 @@ public static class AwPlatformExtensions
     }
 }
 
-internal sealed class AwPlatform(IServiceProvider services, Action<AwWindowManager> open) : IHostedWindowPlatform
+internal sealed partial class AwPlatform(IServiceProvider services, Action<AwWindowManager> open) : IHostedWindowPlatform
 {
     private volatile IDispatcher? _dispatcher;
     private DesktopApplicationLifetime? _desktop;
@@ -53,6 +53,8 @@ internal sealed class AwPlatform(IServiceProvider services, Action<AwWindowManag
         }
         finally
         {
+            _closed.Cancel();
+            _menuBridge?.Destroy();
             _dispatcher = null;
             _windows?.ReleaseAll();
             _windows = null;
@@ -77,6 +79,8 @@ internal sealed class AwPlatform(IServiceProvider services, Action<AwWindowManag
         if (app.Options.DisableQuitOnLastWindowClosed)
             desktop.ShutdownMode = ShutdownMode.OnExplicitShutdown;
         _windows = new AwWindowManager(services, desktop, _dispatcher);
+        desktop.WindowOpened += _ => RefreshMenu();
+        ApplyMenu();
         open(_windows);
         if (_windows.Count == 0) throw new InvalidOperationException("请至少创建一个 AwAUI 初始窗口。");
         if (_stopping) Destroy();
@@ -100,19 +104,20 @@ internal sealed class AwPlatform(IServiceProvider services, Action<AwWindowManag
     public IWebviewWindowImpl CreateWebviewWindow(uint id, WebviewWindowOptions options) =>
         throw new NotSupportedException("AwAUI 宿主请使用 AwWindowManager.OpenHybrid。");
 
-    // P1 暂未接入平台对话框和系统菜单，所有对话框按取消处理。
-    public void SetApplicationMenu(Menu? menu) { }
-    public void ShowAboutDialog(string name, string description, byte[]? icon) { }
+    // 未支持的可选平台操作保留兼容空实现。
     public void SetIcon(byte[]? icon) { }
     public void On(uint id) { }
     public void DispatchOnMainThread(uint id) { }
     public Screen? GetPrimaryScreen() => null;
     public Screen[] GetScreens() => [];
-    public Dictionary<string, object?> GetFlags(ApplicationOptions options) => [];
+    public Dictionary<string, object?> GetFlags(ApplicationOptions options) => new(StringComparer.Ordinal)
+    {
+        ["Platform"] = "windows",
+        ["WindowHost"] = "awaui",
+        ["MultipleWebViews"] = true,
+        ["WebViewOverlayMode"] = "snapshot",
+        ["LiveWebViewComposition"] = false
+    };
     public bool IsDarkMode() => false;
     public string GetAccentColor() => "#000000";
-    public Task<int> ShowMessageDialog(string title, string message, DialogStyle style, string[] buttons) => Task.FromResult(-1);
-    public Task<string?> OpenFileDialog(OpenFileDialogOptions options) => Task.FromResult<string?>(null);
-    public Task<string?> SaveFileDialog(SaveFileDialogOptions options) => Task.FromResult<string?>(null);
-    public Task<string[]?> OpenMultipleFilesDialog(OpenFileDialogOptions options) => Task.FromResult<string[]?>(null);
 }

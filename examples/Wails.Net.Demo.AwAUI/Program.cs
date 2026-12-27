@@ -12,9 +12,10 @@ internal static class Program
 {
     private static async Task<int> Main(string[] args)
     {
-        var smoke = args.Contains("--smoke");
-        var native = args.Contains("--native");
-        var builder = DesktopApplicationBuilder.CreateBuilder(args.Except(["--smoke", "--native"]).ToArray());
+        var platformSmoke = args.Contains("--platform-smoke");
+        var smoke = args.Contains("--smoke") || platformSmoke;
+        var native = args.Contains("--native") || platformSmoke;
+        var builder = DesktopApplicationBuilder.CreateBuilder(args.Except(["--smoke", "--native", "--platform-smoke"]).ToArray());
         builder.Configure(options =>
         {
             options.ApplicationName = "Wails.Net Hybrid";
@@ -31,7 +32,8 @@ internal static class Program
             if (native)
             {
                 var window = OpenSettings(windows, service);
-                if (smoke) window.Window.Opened += _ => checks.CheckNative(windows, window, app);
+                if (platformSmoke) window.Window.Opened += opened => opened.Host!.Dispatcher!.Post(() => _ = checks.CheckPlatformAsync(windows, window, app));
+                else if (smoke) window.Window.Opened += _ => checks.CheckNative(windows, window, app);
                 return;
             }
 

@@ -28,6 +28,7 @@ internal sealed class AwEndpoint : INativeIpcEndpoint, IDisposable
     private readonly CancellationTokenSource _closed = new();
     private readonly CancellationToken _token;
     private volatile Func<string, Task>? _receive;
+    private int _disposed;
     internal WebViewController Controller { get; }
     internal Uri Source { get; }
 
@@ -39,7 +40,9 @@ internal sealed class AwEndpoint : INativeIpcEndpoint, IDisposable
         if (Uri.CheckHostName(name) != UriHostNameType.Dns || name != name.ToLowerInvariant())
             throw new ArgumentException("混合窗口名称必须是小写 DNS 主机名。", nameof(name));
         _origin = "app://" + name;
-        if (!Uri.TryCreate(new Uri(_origin + "/"), entry, out var source) ||
+        if (string.IsNullOrWhiteSpace(entry) || entry.StartsWith("/") || entry.StartsWith("\\") ||
+            !Uri.TryCreate(entry, UriKind.Relative, out _) ||
+            !Uri.TryCreate(new Uri(_origin + "/"), entry, out var source) ||
             source.GetLeftPart(UriPartial.Authority) != _origin ||
             !WebResourceMimeTypes.TryExtractSafeRelativePath(source, "index.html", out _))
             throw new ArgumentException("入口页面必须位于窗口的本地源。", nameof(entry));
@@ -92,6 +95,7 @@ internal sealed class AwEndpoint : INativeIpcEndpoint, IDisposable
 
     public void Dispose()
     {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
         _receive = null;
         _closed.Cancel();
         Controller.WebMessageReceived -= Receive;

@@ -173,7 +173,7 @@ public static class PlatformFactory
     /// <summary>
     /// 创建平台特定的 Webview 窗口实现。
     /// 仅 Server 模式下返回 <see cref="ServerWebviewWindow"/> 占位实现；
-    /// 桌面平台的窗口创建由平台特定的 <see cref="IPlatformApp"/> 通过反射加载，
+    /// 桌面平台的窗口创建由平台特定的 <see cref="IPlatformApp"/> 委托执行，
     /// 不由此工厂方法处理。
     /// </summary>
     /// <param name="id">窗口 ID。</param>

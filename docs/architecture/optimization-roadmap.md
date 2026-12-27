@@ -2,10 +2,16 @@
 
 ### 2026-12-27 Windows 可选自绘宿主
 
+详细架构、P0–P2 验收记录及使用边界见 [平台抽象层](platform-abstraction.md#windows-可选自绘宿主awaui)。
+
 - [x] P1 已提取 `Wails.Net.Application.AwAUI`。在 Windows 项目中显式引用此模块，使用 `builder.UseAwAUI(windows => ...)`，在回调中通过 `OpenNative` 或 `OpenHybrid` 创建窗口。原有 WebView 项目继续使用 `UseWailsPlatform()`。
-- [x] [混合示例](../../examples/Wails.Net.Demo.AwAUI/Program.cs) 使用一个 STA 消息循环，按窗口分配 ID、注册 IPC 并在关闭时回收。混合窗口按小写主机名加载 `app://窗口名/index.html`，每个窗口一个网页。弹窗遮挡时显示网页快照。
+- [x] [混合示例](../../examples/Wails.Net.Demo.AwAUI/Program.cs) 使用一个 STA 消息循环，按窗口分配 ID、注册 IPC 并在关闭时回收。混合网页按小写主机名加载 `app://网页名/index.html`，P1 单网页模式继续兼容。弹窗遮挡时显示网页快照。
 - [x] Windows 桌面执行 `dotnet run --project examples/Wails.Net.Demo.AwAUI -- --smoke` 验证绑定、事件、缩放、快照与多窗口。追加 `--native` 验证纯自绘窗口的端点数为零。
-- [ ] 后续范围包括同窗多网页、实时合成、平台菜单与系统对话框。
+- [x] P2-A 同窗多网页：`OpenMultiHybrid`，每个网页使用独立身份、源和端点，创建事务回滚及关闭统一回收，真实双网页 ACK 通过。
+- [x] P2-B 基础原生菜单与系统对话框：真实菜单 HMENU/WM_COMMAND、复选回调、清空移除；真实消息确认、合成文件选择、多选/保存取消均通过。未支持的角色、消息框组合和扩展文件选项见平台能力表。
+- [ ] P3 实时合成：AwAUI 0.3.25 Windows 后端仅暴露原生窗口句柄和快照 API，缺少 CompositionController/共享纹理及输入契约；`LiveWebViewComposition=false`，不可将快照冒称实时。待上游/独立后端能力实现并验收。
+- [ ] P3 扩展平台契约：自绘宿主完整系统角色、初始目录等文件框参数、屏幕/主题/单实例与其他平台适配；默认 SDK 路径保持不变。
+- [x] 本轮全量 Application 1791/1791、SourceGenerators 25/25、Win32 窗口 GUI 定向 17/17，Windows x64 混合、纯自绘、原生平台服务验收通过；传统 Windows/Linux Binding Release 无 AwAUI。Windows 默认全套有 1 项系统剪贴板异常（112 通过、133 跳过），不宣称全绿；未提交推送或发布。
 
 ### 2026-12-19 实施跟踪
 
@@ -146,7 +152,7 @@ P0 批次已随提交 `6ad3d2d`（2026-08-10）落地，状态如下：
 - ✅ OPT-SEC-001 权限 strict 模式（`PermissionMode`）
 - ✅ OPT-SEC-002 `Capability.platforms`（原 P1 项，已提前完成）
 
-**未完成（本轮代码核实确认）：**
+**历史快照：2026-08-10 当时未完成（后续状态以 §9、§10 与文首最新跟踪为准）：**
 
 - ❌ OPT-SEC-003 安全模板与迁移指南：模板 `appsettings.json`（`src/Wails.Net.Templates/content/App/appsettings.json`）仍无 `Permissions` 节点，新项目默认落到 `PermissionOptions.cs` 的 `Compatibility` 模式；模板与 `examples/Wails.Net.Demo` 均无 capabilities 目录示例；`ProjectScaffolder.cs` 不生成 appsettings.json。**机制已建好，入口未接通，是当前性价比最高的遗留项。**
 - ❌ OPT-IPC-003 / OPT-RUNTIME-001 / OPT-RUNTIME-002 / OPT-PLUGIN-001~003 / OPT-TEST-001~003：全部未动，且第二轮分析核实出更具体的现状细节（见 §5.2、§5.3）。
@@ -964,15 +970,15 @@ capability 文件仅启动期加载（`CapabilityFileLoader.cs:36-69` 目录扫�
 
 完成全部优化后，项目应满足：
 
-- [ ] `docs/fusion-strategy-comparison.md` 与当前代码状态一致。（✅ 2026-08-10）
+- [x] `docs/fusion-strategy-comparison.md` 与 2026-08-10 基线一致；后续变更以文首跟踪为准。
 - [ ] 模板项目使用推荐配置结构。
-- [ ] 核心 Options 在启动期校验。（✅ 2026-08-10）
-- [ ] IPC fallback 默认要求 Origin 校验和 handshake token。（✅ 2026-08-10）
-- [ ] 权限系统支持 strict 模式。（✅ 2026-08-10）
-- [ ] `Capability.platforms` 生效并有测试。（✅ 2026-08-10）
-- [ ] 模板/示例默认 Strict + capabilities 示例 + CSP（§4.6）。（✅ 2026-08-15）
-- [ ] capability 文件在构建期校验（§5.6）。（✅ 2026-08-15：`wails-net check` + build 前置）
-- [ ] 事件支持通配符订阅与跨窗口定向（§5.5）。（✅ 2026-08-15：后端 + 前端）
+- [x] 核心 Options 在启动期校验。（2026-08-10）
+- [x] IPC fallback 默认要求 Origin 校验和 handshake token。（2026-08-10）
+- [x] 权限系统支持 strict 模式。（2026-08-10）
+- [x] `Capability.platforms` 生效并有测试。（2026-08-10）
+- [x] 模板/示例默认 Strict + capabilities 示例 + CSP（§4.6，2026-08-15）。
+- [x] capability 文件在构建期校验（§5.6，2026-08-15：`wails-net check` + build 前置）
+- [x] 事件支持通配符订阅与跨窗口定向（§5.5，2026-08-15：后端 + 前端）
 - [ ] Host/UI/Window/IPC ready 状态明确可等待。平台启动可等待，四平台已接入窗口事件，独立 IPC 等待待补。
 - [ ] 资源访问已支持应用级精确别名，按窗口和 capability 限制仍待补充。
 - [x] 插件可通过 `IPlugin.FrontendAssets` 声明资源并由 AssetServer 承载。
@@ -1004,7 +1010,7 @@ capability 文件仅启动期加载（`CapabilityFileLoader.cs:36-69` 目录扫�
 | OPT-PLUGIN-001 | 插件资产 manifest 已接入，前端按需加载 |
 | OPT-PLUGIN-002 | AssetServer 插件资源路由见 `Routes/AssetRoutes.cs` |
 | OPT-PLUGIN-003 | 插件命令权限清单生成（✅ 2026-08-19：R3-C 生成器 + 注册表；R3-D.A CLI 自动加载） |
-| OPT-RUNTIME-001 | `Application` 职责拆分（未动，后续批次） |
+| OPT-RUNTIME-001 | `Application` 协调器与 partial 职责拆分已部分落地（含事件分发）；架构余项继续按 §9 核对 |
 | OPT-RUNTIME-002 | 生命周期 ready 状态建模。四平台窗口就绪通知已接入，剩余工作见 §9。 |
 | OPT-RUNTIME-003 | Channels 加密层（协议层 2026-11-16 已落地；加密有意延后，见 §6.5） |
 | OPT-CLEANUP-001 | 死代码与空壳清理（大部分 ✅ 2026-08-15：`EnableDragAndDrop` 移除、log 插件 TS 补齐、`_startedTcs` 修正、`HttpTransport` 决策记录、`Routes/` 空目录记录） |

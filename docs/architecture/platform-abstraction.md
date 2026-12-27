@@ -2,12 +2,12 @@
 
 ## 概述
 
-Wails.Net 通过**接口驱动的平台抽象**策略支持 Windows、Linux 与 Server（无 GUI）三种运行环境。核心程序集 `Wails.Net.Application` 仅包含平台无关的接口与默认实现（如 [ServerPlatformApp.cs](../../src/Wails.Net.Application/Platform/ServerMode/ServerPlatformApp.cs)），而具体的原生调用代码则分别位于 `Wails.Net.Application.Windows` 与 `Wails.Net.Application.Linux` 两个独立项目中。平台包通过 `[ModuleInitializer]` 在模块加载时向核心工厂登记创建委托，核心项目因此既不需要硬引用平台包，也不需要反射实例化平台类型。
+Wails.Net 通过**接口驱动的平台抽象**策略支持 Windows、Linux、macOS、Android 与 Server（无 GUI）五种运行环境。核心程序集 `Wails.Net.Application` 仅包含平台无关的接口与默认实现（如 [ServerPlatformApp.cs](../../src/Wails.Net.Application/Platform/ServerMode/ServerPlatformApp.cs)），而具体原生调用位于 Windows、Linux、macOS、Android 独立平台项目，Windows 另有显式选择的 AwAUI 宿主。平台包通过 `[ModuleInitializer]` 在模块加载时向核心工厂登记创建委托，核心项目因此既不需要硬引用平台包，也不需要反射实例化平台类型。
 
 平台抽象层的设计要点：
 
 - **接口位于核心项目**：`IPlatformApp`、`IWebviewWindowImpl`、`IClipboardImpl`、`IMenuImpl`、`ISystemTrayImpl` 等接口都定义在 `Wails.Net.Application` 中。
-- **实现位于平台项目**：Windows 平台使用 CsWin32 + WebView2；Linux 平台使用 GirCore 0.8.0 + GTK4 + WebKitGTK；Server 模式提供 no-op 桩实现。
+- **实现位于平台项目**：Windows 平台使用 CsWin32 + WebView2；Linux 平台使用 GirCore 0.8.1 + GTK4 + WebKitGTK；Server 模式提供 no-op 桩实现。
 - **托管封装（Managed Wrappers）策略**：不使用 C++/CLI 混合模式，所有原生调用均通过源生成器（CsWin32）或托管绑定（GirCore）完成。
 - **工厂模式加载**：[PlatformFactory](../../src/Wails.Net.Application/Platform/PlatformFactory.cs) 维护「平台名 → 创建委托」字典，平台包用 `[ModuleInitializer]` 自动登记，核心项目不直接引用平台包。
 
@@ -32,8 +32,8 @@ public interface IPlatformApp
     void On(uint id);                                              // 平台事件处理
     void DispatchOnMainThread(uint id);                            // 主线程事件分发
     void DispatchOnMainThread(Action action);                      // 主线程 Action 分发
-    void CreateWebviewWindow(uint id, WebviewWindowOptions options); // 创建窗口
-    Task<int> ShowMessageDialog(...);                              // 三类异步对话框
+    IWebviewWindowImpl? CreateWebviewWindow(uint id, WebviewWindowOptions options); // 创建窗口
+    Task<int> ShowMessageDialog(...);                              // 四类异步对话框
     Task<string?> OpenFileDialog(OpenFileDialogOptions options);
     Task<string?> SaveFileDialog(SaveFileDialogOptions options);
     Task<string[]?> OpenMultipleFilesDialog(OpenFileDialogOptions options);
@@ -172,7 +172,7 @@ internal static class WindowsPlatformRegistrar
 | 方法 | 行为 |
 |------|------|
 | `CreatePlatformApp` | Server 模式或探测失败 → `ServerPlatformApp`；否则查 `_platformAppFactories` 委托表创建平台应用 |
-| `CreateClipboard` | 同一套探测流程，查 `_clipboardFactories` 委托表；失败降级 `ServerClipboard` |
+| `CreateClipboard` | 同一套探测流程，查 `_clipboardFactories` 委托表；探测无结果或显式 Server 模式降级；已识别但缺少注册委托时抛出错误 |
 | `CreateWebviewWindowImpl` | **仅 Server 模式可用**，返回 `ServerWebviewWindow`；桌面平台调用时抛 `PlatformNotSupportedException`，提示通过 `Application.Get().NewWebviewWindow` 创建窗口 |
 
 最后一个方法的设计值得注意：桌面平台的窗口创建由 `IPlatformApp.CreateWebviewWindow` 直接处理，因为窗口对象需要由平台应用统一持有（用于菜单/图标应用、Hide/Show 遍历等）。`PlatformFactory.CreateWebviewWindowImpl` 只保留 Server 模式入口，是为了让 Server 模式也能构造窗口占位实例。
@@ -263,7 +263,7 @@ CsWin32 在编译期根据 NativeMethods.txt 中的目标 API 名称生成强类
 
 ### LinuxPlatformApp — GTK4 + WebKitGTK
 
-[LinuxPlatformApp.cs](../../src/Wails.Net.Application.Linux/LinuxPlatformApp.cs) 使用 GirCore 0.8.0 提供的 GTK4 托管绑定。关键设计：
+[LinuxPlatformApp.cs](../../src/Wails.Net.Application.Linux/LinuxPlatformApp.cs) 使用 GirCore 0.8.1 提供的 GTK4 托管绑定。关键设计：
 
 - **GTK 初始化**：`EnsureGtkInitialized()` 用 `GirCoreInitLock` + `Volatile` 双检保证 `gtk_init()` 仅执行一次，必须在 UI 线程上执行；初始化完成前 `_gtkInitialized` 保持 0，并发调用者会等待而不是带着未就绪的 GTK 继续执行。
 - **GirCore 模块初始化分层**：GirCore 以内部库名（`GLib` / `GObject` / `Gio` / `Gtk`）发起 P/Invoke，必须在调用前执行对应 `Module.Initialize()` 注册 `DllImportResolver`，否则抛 `DllNotFoundException: Unable to load shared library 'Gio'`。因此初始化分为两层：`EnsureGioInitialized()` 只注册 GLib/GObject/Gio（不需要显示服务器，供 GMenu 模型构建等纯 Gio 路径使用），`EnsureGtkInitialized()` 在其之上再调用 `Gtk.Functions.Init()`（需要 DISPLAY/WAYLAND_DISPLAY）。纯菜单构建路径（如 `LinuxMenu`）不得依赖 GTK 层初始化，否则无头环境下会连带触发 `gtk_init` 失败。
@@ -288,7 +288,7 @@ if (scheme is not null && scheme.Contains("dark", StringComparison.OrdinalIgnore
 
 - **窗口组合**：`Gtk.Window` 作为顶层容器，`Gtk.Box` 内嵌 `PopoverMenuBar`（应用菜单）与 `WebKit.WebView`。
 - **WebKitGTK**：通过 `WebKit.WebView` 加载网页内容，支持 HTML/URL 加载、JS 执行、CSS 注入、前进后退、DevTools。
-- **GirCore 缺口填补**：GirCore 0.8.0 未生成 `gdk_file_list_get_files` 等少量 API，`LinuxWebviewWindow` 通过手写 `DllImport` 补齐（仅在原生绑定缺失时使用，非通用做法）。
+- **GirCore 缺口填补**：GirCore 0.8.1 未生成 `gdk_file_list_get_files` 等少量 API，`LinuxWebviewWindow` 通过手写 `DllImport` 补齐（仅在原生绑定缺失时使用，非通用做法）。
 
 ### wails:// 自定义协议注册
 
@@ -447,7 +447,7 @@ public void SignalShutdown() => _shutdownEvent.Set();
 
 - **容器化部署**：在 Docker 容器中运行无 GUI 后端服务，仍能复用绑定、事件、IPC 等核心能力。
 - **CI/CD 测试**：单元测试和集成测试可在无头 CI 环境运行（参见 AGENTS.md §4.4 中跨平台测试策略）。
-- **降级运行**：当原生依赖缺失时，应用可优雅降级为 Server 模式而非崩溃。
+- **降级运行**：仅在显式 Server 模式或探测完全未命中时降级；已识别的平台缺少实现/原生依赖时应显式报告错误，不能假装 GUI 可用。
 
 ## WebView 抽象 — IWebView
 
@@ -492,7 +492,7 @@ AGENTS.md §1.2 明确规定 Wails.Net 采用 **Managed Wrappers（托管封装�
 | 维度 | 选择 | 原因 |
 |------|------|------|
 | Windows 互操作 | CsWin32 源生成器 | 编译期生成强类型绑定，避免运行时反射；与 .NET 10 SDK 深度集成；社区活跃 |
-| Linux 互操作 | GirCore 0.8.0 | 基于 GObject Introspection 自动生成 GTK4/WebKitGTK/GIO 绑定；维护成本低 |
+| Linux 互操作 | GirCore 0.8.1 | 基于 GObject Introspection 自动生成 GTK4/WebKitGTK/GIO 绑定；维护成本低 |
 | 混合模式 | **禁止 C++/CLI** | C++/CLI 仅 Windows 可用，破坏跨平台一致性；构建工具链复杂；与 .NET 10 兼容性差 |
 
 ### 为何不使用 C++/CLI？
@@ -510,7 +510,71 @@ AGENTS.md §7.4 明确禁止 `PInvoke.*` 包。CsWin32 是其官方继任者，�
 - **签名正确性**：自动处理 `SAFEARRAY`、`COM` 接口、`SafeHandle` 等复杂场景。
 - **AOT 与 trimming 友好**：生成静态代码，无运行时反射，符合 .NET 10 的 AOT 路线。
 
-> 例外：`LinuxWebviewWindow` 中存在少量手写 `DllImport`（如 `gdk_file_list_get_files`），这是 GirCore 0.8.0 绑定缺口的临时补救，仅用于弥补生成器未覆盖的 API，并非通用策略。
+> 例外：`LinuxWebviewWindow` 中存在少量手写 `DllImport`（如 `gdk_file_list_get_files`），这是 GirCore 0.8.1 绑定缺口的临时补救，仅用于弥补生成器未覆盖的 API，并非通用策略。
+
+## Windows 可选自绘宿主（AwAUI）
+
+### 方案与边界
+
+采用方案 B，由 AwAUI 管理顶层窗口、UI 消息循环、布局和 WebView 宿主。Wails.Net 继续负责 Generic Host、DI、绑定、IPC、资源和权限。AwAUI 依赖仅由显式引用 `Wails.Net.Application.AwAUI` 的项目引入。默认 `UseWailsPlatform()` 路径保持原有平台实现。
+
+| 模块 | 职责 |
+|------|------|
+| [AwPlatform](../../src/Wails.Net.Application.AwAUI/AwPlatform.cs) | `UseAwAUI` 注册、STA 调度、启动与关闭 |
+| [AwWindowManager](../../src/Wails.Net.Application.AwAUI/AwWindowManager.cs) | `OpenNative`、`OpenHybrid`、`OpenMultiHybrid`、物理窗口与端点查找和释放 |
+| [AwPlatform.Menu](../../src/Wails.Net.Application.AwAUI/AwPlatform.Menu.cs) | AwAUI 原生菜单与 Wails 菜单模型适配 |
+| [AwPlatform.Dialogs](../../src/Wails.Net.Application.AwAUI/AwPlatform.Dialogs.cs) | STA 调度、系统对话框与文件选择 |
+| [AwEndpoint](../../src/Wails.Net.Application.AwAUI/AwEndpoint.cs) | WebView 消息桥、来源限制、资源请求与 AssetServer 对接 |
+| [IHostedWindowPlatform](../../src/Wails.Net.Application/Platform/IHostedWindowPlatform.cs) | 可选宿主的 UI 就绪通知 |
+| [INativeIpcEndpoint](../../src/Wails.Net.Application/Transport/INativeIpcEndpoint.cs) | 与窗口实现独立的原生消息收发契约 |
+
+P2 新增 `OpenMultiHybrid(name, options, views, content)`，同一物理窗口可承载多个独立 WebView。首个网页名必须等于物理窗口名，所有网页名称为全局唯一小写 DNS 主机名；每个网页拥有独立 Wails ID、`app://网页名/入口` 源、控制器及 IPC 端点。原 `OpenHybrid`、`AwWindow.Id/Controller/Source` 保持单网页兼容，`AwWindow.Views` 提供只读端点列表。纯自绘窗口不注册网页端点。任一注册失败回滚已分配的其他端点；物理窗口关闭，或通过核心关闭其任一逻辑 ID 时，回收全部端点及窗口。定向事件必须使用具体网页 ID，活动物理窗口返回首个 ID；不是以一个 ID 混发到多个网页。入口必须为本地相对路径，页面导航限制在入口地址、宿主校验来源。所有窗口及菜单操作在 UI STA 调度执行。
+
+平台服务通过 AwAUI 0.3.25 的 `Platform.MenuBar`、`Platform.Dialogs`、`Platform.Files` 适配到既有 Wails `SetApplicationMenu` / `DialogManager`，不增加 WinForms 或默认 SDK 依赖。
+
+| 服务 | 当前支持 | 边界 |
+|---|---|---|
+| 原生应用菜单 | 嵌套菜单、分隔符、禁用/选中、回调上下文、菜单清空/移除、最小化/最大化/全屏/关闭/退出/关于 | 编辑角色和未实现角色禁用；不宣称已支持菜单位图、全局快捷键和全部角色 |
+| 原生消息框 | 系统本地化确定/取消、是/否、是/否/取消，明确取消回调、无宿主或退出返回未选择 | 任意自定义按钮标签、非首位默认按钮等不可表达的组合显式拒绝，不冒充确认 |
+| 原生文件框 | 单文件、多文件、保存路径、单目录、过滤器、默认保存文件名、取消返回 null；工作线程请求到 STA | AwAUI 0.3.25 的 FilePickerOptions 未公开独立初始目录、隐藏文件和创建目录开关；目录多选/文件目录同时选择未实现 |
+| WebView 叠层 | 不重叠视图实时呈现、浮层遮挡时沿用快照冻结/恢复 | 不支持实时透明纹理混合与原生 HWND 的任意 Z-order 穿插 |
+
+`GetFlags` 明确返回 `Platform=windows`、`WindowHost=awaui`、`MultipleWebViews=true`、`WebViewOverlayMode=snapshot`、`LiveWebViewComposition=false`；调用方不得将快照视为实时合成。
+
+### 实施进度
+
+| 阶段 | 状态 | 验证内容 |
+|------|------|----------|
+| P0 | 已完成 | Windows 独立示例验证自绘窗口、WebView2、AssetServer、生成绑定、双向事件、缩放及快照恢复 |
+| P1 | 已完成 | 提取可选 NuGet 模块、统一窗口 ID、独立 IPC 端点、窗口级取消隔离、关闭回收及回归测试 |
+| P2-A | 已完成并实测 | 同窗双网页定向 ACK、全局名称冲突和非法入口回滚、关闭全回收 |
+| P2-B | 已完成基础原生集成并实测 | 真实 HMENU 及 WM_COMMAND、选中回调、清空移除，消息确认、合成文件选择、多选和保存取消 |
+| P3 | 依赖能力缺口 | 真正实时图层合成、完整原生菜单角色及文件框扩展选项；其他平台未适配 |
+
+P1 同时修复启动就绪信号竞态、事件回调中退订导致的集合修改、多行字符串生成转义及 WebView2 初始化期间关闭的异常。实现及测试以 [混合示例](../../examples/Wails.Net.Demo.AwAUI/Program.cs) 和上述源码为准。
+
+### 使用与验证
+
+Windows 项目显式引用模块，使用 `builder.UseAwAUI(windows => ...)` 在 UI 就绪后创建窗口。窗口内容工厂可通过 `windows.Services` 获取 DI 服务。混合页面需要配置 `Assets.RootPath`。完整调用见示例。
+
+在 Windows 桌面会话中运行以下命令。
+
+```powershell
+dotnet run --project examples/Wails.Net.Demo.AwAUI -- --smoke
+dotnet run --project examples/Wails.Net.Demo.AwAUI -- --native --smoke
+```
+
+2026-12-27 P1 历史基线：Windows x64 Release 验证通过。混合冒烟覆盖三个窗口、两个 IPC 端点、定向回执、缩放和快照恢复，退出后端点数为零。纯自绘冒烟确认无网页端点。Application 测试通过 1791 项，SourceGenerators 通过 25 项，Windows 窗口 GUI 测试通过 17 项。原有 Binding 示例 Release 构建成功，依赖清单无 AwAUI。可选模块已通过本地 NuGet 包消费验证。
+
+2026-12-27 P2 验收：Windows x64 Release 编译零警告/错误；混合示例三物理窗口、三个网页端点（其中两个在同一原生窗口），验证两个独立定向 ACK、重复名称回滚和关闭后端点数零；原纯自绘路径端点仍为零。新增 `--platform-smoke`（交互式合成验收）：原生 HMENU 与 WM_COMMAND 回调、复选项与模型同步、菜单清空/移除；实际系统消息框确认、选择临时合成 TXT、多选和保存取消（未创建保存文件）均通过，退出码 0。仅测试合成数据。本轮全量 Application TUnit 1791/1791、SourceGenerators 25/25、传统 Win32WebviewWindow GUI 定向 17/17 通过。普通 Windows、Linux TFM Binding Release 构建均零警告/错误，依赖图没有 AwAUI。另一次 Windows 默认全套 112 通过、133 个 GUI 显式跳过、1 个现有剪贴板 RoundTrip 报系统 ExternalException；未改剪贴板实现，不把默认全套称为全绿。
+
+```powershell
+dotnet run --project examples/Wails.Net.Demo.AwAUI -- --platform-smoke
+```
+
+验收入口等待 Wails-QA-Menu 中的 Wails-QA-Check（勾选）；确认 Wails-QA-Message，打开名为 Wails-QA-pick.txt 的临时合成文件，然后取消多选和保存。该入口仅测试，不能用于生产业务数据。
+
+**实时合成的明确阻塞：** 已检查实际安装 AwAUI 0.3.25 的 `WebViewController.CurrentHandle`、`NativeViewSlot`、`CaptureSnapshotAsync`、`SuspendToSnapshotAsync`、`ResumeFromSnapshot` 与 `AutoFreezeOnOverlay` API。现有 Windows 后端返回原生子窗口句柄，没有向 Wails.Net 暴露 WebView2 CompositionController/共享合成纹理、输入转发和 GPU 同步协议。不能以连续截屏或禁用冻结冒充实时合成，否则会丢失输入、遮挡正确性和性能保证。保持现有快照路径并显式声明不支持，后续需在 AwAUI 后端实现/开放真正的 composition surface，独立验证半透明叠层、输入命中、DPI、多网页、设备丢失和资源释放，再开启实时能力。当前仅验证 Windows x64，纯自绘仍随可选模块引入 WebView 依赖；非 Windows 自绘宿主、桌面完整系统能力（如单实例、屏幕、剪贴板、托盘与原生主题）不是本模块已完成的承诺。
 
 ## 小结
 
@@ -518,6 +582,6 @@ Wails.Net 平台抽象层通过**接口分层 + 委托工厂 + 托管封装**三
 
 - **接口层**（`IPlatformApp`、`IWebviewWindowImpl`、子接口）位于核心项目，定义平台无关契约。
 - **工厂层**（`PlatformFactory`）按平台名查委托表创建实例，委托由平台包的 `[ModuleInitializer]` 登记，避免核心项目对平台包的硬依赖。
-- **实现层**：Windows（CsWin32 + WebView2）、Linux（GirCore + GTK4 + WebKitGTK）、Server（no-op 桩）三套实现各自独立，互不引用。
+- **实现层**：Windows（CsWin32 + WebView2）、Linux（GirCore + GTK4 + WebKitGTK）、macOS（AppKit + WKWebView）、Android（原生 WebView）、Server（no-op 桩）五套实现各自独立，互不引用。
 
 Server 模式作为降级路径，保证应用在无 GUI 环境下仍能运行核心能力，是 CI/CD 与容器化部署的关键支撑。`IWebView` 接口进一步抽象 WebView 本身，为未来扩展场景（如嵌入式 WebView、无窗口 WebView）预留了空间。
