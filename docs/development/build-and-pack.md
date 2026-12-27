@@ -438,3 +438,10 @@ dotnet run cake.cs -- --target=Build --solution=src/Wails.Net.Application/Wails.
 ---
 
 **文档更新**：2026-11-12
+
+
+### macOS Demo 配置和静态资源发布检查（2026-12-27）
+
+Wails 的 Generic Host、权限配置以及文件资源服务均按 AppContext.BaseDirectory 查找资源，因此 Demo 的 appsettings.json、capabilities/**、frontend/** 在 Apple SDK 发布中明确使用 PublishFolderType=Assembly，保留目录结构落入 .app/Contents/MonoBundle/。同时声明 CopyToOutputDirectory 和 CopyToPublishDirectory，确保开发输出和发布输出一致。不能仅检查 .app 启动器存在，CI macOS AppKit 任务还逐文件比较配置与前端资源，以及执行 codesign --verify --deep --strict。参考 [Apple .NET SDK 打包内容说明](https://github.com/dotnet/macios/blob/main/dotnet/BundleContents.md)。
+
+CI #155 已进入签名阶段，原 IL2026 不再出现；GitHub runner 对 libclrgc.dylib 签名时钟偏差 182 秒使 codesign 失败，属于独立的失败条件。未取消或放宽签名/裁剪检查；需要在新的 macOS runner 重新验证本修复。Windows 已真实发布且 14 份文件相对路径/字节逐项一致，MSBuild 项目评估 14/14 具有明确发布元数据，macOS 实际发布尚待 CI。

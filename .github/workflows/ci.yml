@@ -464,7 +464,21 @@ jobs:
       - name: 验证 macOS Demo 原生应用包
         run: |
           dotnet publish examples/Wails.Net.Demo/Wails.Net.Demo.csproj -c Release -f net10.0-macos -r osx-arm64 --self-contained true -p:TrimMode=copy -p:CreatePackage=false -p:SkipFrontendBuild=true
-          test -x examples/Wails.Net.Demo/bin/Release/net10.0-macos/osx-arm64/Wails.Net.Demo.app/Contents/MacOS/Wails.Net.Demo
+          demo=examples/Wails.Net.Demo
+          app="$demo/bin/Release/net10.0-macos/osx-arm64/Wails.Net.Demo.app"
+          test -x "$app/Contents/MacOS/Wails.Net.Demo"
+          bundle="$app/Contents/MonoBundle"
+          # AppContext.BaseDirectory resolves config, permission grants and frontend assets here.
+          test -s "$bundle/appsettings.json"
+          test -s "$bundle/capabilities/default.json"
+          test -s "$bundle/frontend/index.html"
+          test -s "$bundle/frontend/wails-runtime/index.js"
+          cmp "$demo/appsettings.json" "$bundle/appsettings.json"
+          while IFS= read -r -d '' file; do
+            relative="${file#"$demo/"}"
+            cmp "$file" "$bundle/$relative"
+          done < <(find "$demo/capabilities" "$demo/frontend" -type f -print0)
+          codesign --verify --deep --strict --verbose=2 "$app"
 
   # Android 平台测试（需 android 工作负载，允许失败）
   test-android:
