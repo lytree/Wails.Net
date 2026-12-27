@@ -243,28 +243,22 @@ public sealed class Win32WebviewWindowTests
     [Test]
     public async Task GetSize_ReturnsValidValues_AfterShow()
     {
-        // 安排：在 STA 线程创建窗口并显示
-        var window = RunOnSTAThread(() =>
+        // 创建线程退出时 HWND 会失效，必须在同一 STA 生命周期内测量和释放窗口。
+        var (width, height) = RunOnSTAThread(() =>
         {
-            var w = new Win32WebviewWindow(1, new WebviewWindowOptions
+            using var w = new Win32WebviewWindow(1, new WebviewWindowOptions
             {
                 Title = "测试窗口",
                 Width = 640,
                 Height = 480
             });
             w.Show();
-            return w;
+            return w.GetSize();
         });
-
-        // 操作：获取窗口大小
-        var (width, height) = RunOnSTAThread(() => window.GetSize());
 
         // 断言：返回正值（窗口已显示，Win32 窗口尺寸有效）
         await Assert.That(width).IsGreaterThan(0);
         await Assert.That(height).IsGreaterThan(0);
-
-        // 清理
-        RunOnSTAThread(() => window.Dispose());
     }
 
     [Test]

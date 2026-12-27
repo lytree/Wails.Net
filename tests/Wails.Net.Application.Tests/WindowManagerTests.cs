@@ -19,6 +19,36 @@ namespace Wails.Net.Application.Tests;
 [NotInParallel]
 public sealed class WindowManagerTests
 {
+    [Test]
+    public async Task RegisterHostedWindow_MixedWindows_SharesIdsAndClosesOnce()
+    {
+        var manager = new WindowManager(null);
+        var closed = 0;
+        var native = manager.RegisterHostedWindow("native", () => closed++);
+        var web = manager.CreateWebviewWindow(new WebviewWindowOptions { Name = "web" });
+        await Assert.That(manager.Count).IsEqualTo(2);
+        await Assert.That(manager.GetWindowName(native)).IsEqualTo("native");
+        await Assert.That(manager.GetWindowName(web)).IsEqualTo("web");
+        await Assert.That(manager.AllWindows.Count).IsEqualTo(1);
+        await Assert.That(() => manager.RegisterHostedWindow("native", () => { })).ThrowsExactly<InvalidOperationException>();
+        manager.DestroyWindow(native);
+        manager.DestroyWindow(native);
+        manager.Clear();
+        await Assert.That(closed).IsEqualTo(1);
+        await Assert.That(manager.Count).IsEqualTo(0);
+    }
+
+    [Test]
+    public async Task RegisterHostedWindow_NoTransport_RollsBackNameAndCount()
+    {
+        var manager = new WindowManager(null);
+        var endpoint = NSubstitute.Substitute.For<global::Wails.Net.Application.Transport.INativeIpcEndpoint>();
+        await Assert.That(() => manager.RegisterHostedWindow("retry", () => { }, endpoint)).ThrowsExactly<InvalidOperationException>();
+        var id = manager.RegisterHostedWindow("retry", () => throw new InvalidOperationException());
+        manager.UnregisterHostedWindow(id);
+        await Assert.That(manager.Count).IsEqualTo(0);
+    }
+
     /// <summary>
     /// 通过反射设置窗口的平台实现，因为 Impl 的 setter 是 internal 的。
     /// DestroyWindow 会调用 window.Close()，而 Close() 要求 Impl 不为 null。

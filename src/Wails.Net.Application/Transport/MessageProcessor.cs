@@ -122,7 +122,7 @@ public partial class MessageProcessor
     private readonly CancellationTokenSource _cts = new();
 
     /// <summary>
-    /// 运行中调用登记表：callId（即 <see cref="Message.Id"/>） → 链接的取消令牌源。
+    /// 每个窗口独立分配调用 ID，取消操作也必须匹配来源窗口。
     /// 对应 Wails v3 Go 版本 messageprocessor.go 中的 <c>runningCalls map[string]context.CancelFunc</c>。
     /// <para>
     /// 每次绑定调用创建独立的 CTS（与全局 <see cref="_cts"/> 链接），使应用关闭时取消所有运行中调用，
@@ -133,7 +133,7 @@ public partial class MessageProcessor
     /// 无需显式加锁（与 Wails v3 Go 版本的 sync.Mutex 实现等价但更轻量）。
     /// </para>
     /// </summary>
-    private readonly ConcurrentDictionary<string, CancellationTokenSource> _runningCalls = new();
+    private readonly ConcurrentDictionary<(uint? WindowId, string CallId), CancellationTokenSource> _runningCalls = new();
 
     /// <summary>
     /// 使用指定的绑定管理器和事件处理器构造 MessageProcessor 实例。
@@ -384,7 +384,8 @@ public partial class MessageProcessor
 
         // 注册到运行中调用表。若 callId 已存在（极少见的 ID 冲突），返回错误。
         // 对应 Wails v3 中的 ambiguousID 检查。
-        if (!_runningCalls.TryAdd(callId, callCts))
+        var callKey = (message.WindowId, callId);
+        if (!_runningCalls.TryAdd(callKey, callCts))
         {
             return CreateErrorResponse(message.Id, $"callId 冲突：{callId} 已存在运行中调用", CallErrorKind.RuntimeError);
         }
@@ -468,7 +469,7 @@ public partial class MessageProcessor
         {
             // 调用完成（无论成功、失败、取消）后从运行中调用表移除。
             // 对应 Wails v3 messageprocessor_call.go 中的 defer delete(m.runningCalls, *callID)。
-            _runningCalls.TryRemove(callId, out _);
+            _runningCalls.TryRemove(new KeyValuePair<(uint?, string), CancellationTokenSource>(callKey, callCts));
         }
     }
 
@@ -522,7 +523,7 @@ public partial class MessageProcessor
         // 对应 Wails v3 messageprocessor_call.go processCallCancelMethod:
         //   cancel = m.runningCalls[*callID]
         //   if cancel != nil { cancel() }
-        if (_runningCalls.TryRemove(cancelPayload.CallId!, out var cts))
+        if (_runningCalls.TryRemove((message.WindowId, cancelPayload.CallId!), out var cts))
         {
             try
             {
@@ -772,6 +773,7 @@ public partial class MessageProcessor
     /// <returns>窗口名称；若 <paramref name="windowId"/> 为 null 或查找失败则返回 null。</returns>
     private string? ResolveWindowName(uint? windowId)
     {
+        if (_gateway is not null) return _gateway.ResolveWindowName(windowId);
         if (windowId is null || _windowLookup is null)
         {
             return null;
@@ -808,11 +810,11 @@ public partial class MessageProcessor
 
         if (eventPayload.TargetWindowID is not null)
         {
-            _events.EmitTo(eventPayload.TargetWindowID.Value, eventPayload.Name, eventPayload.Data, eventPayload.SenderWindowID);
+            _events.EmitTo(eventPayload.TargetWindowID.Value, eventPayload.Name, eventPayload.Data, message.WindowId ?? eventPayload.SenderWindowID);
         }
         else
         {
-            _events.Emit(eventPayload.Name, eventPayload.Data, eventPayload.SenderWindowID);
+            _events.Emit(eventPayload.Name, eventPayload.Data, message.WindowId ?? eventPayload.SenderWindowID);
         }
         return null;
     }

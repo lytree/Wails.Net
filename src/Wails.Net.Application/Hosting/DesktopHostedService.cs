@@ -100,6 +100,8 @@ internal sealed class DesktopHostedService : IHostedService, IDisposable
             }
             finally
             {
+                // 自定义 Run 可能在发出就绪信号之前直接结束。
+                _application.MarkPlatformExited();
                 // UI 线程退出后通知 Generic Host 停止，否则 Host 会一直等待导致进程不退出。
                 // 对应窗口关闭按钮触发 PostQuitMessage(0) → 消息循环退出 → Application.Run() 返回的场景。
                 try
@@ -126,11 +128,7 @@ internal sealed class DesktopHostedService : IHostedService, IDisposable
         // OPT-RUNTIME-002：等待平台就绪（默认 30s 超时）。
         // 使 Host.StartAsync 的返回语义与 UI 主循环就绪对齐，而非启动线程后立即返回。
         // 平台主循环异常时此处直接抛出，Host 启动失败可正确传播。
-        var started = await _application.WaitUntilPlatformStartedAsync();
-        if (!started)
-        {
-            _logger.LogWarning("等待平台启动就绪超时，Host 继续启动（应用可能在无平台模式下运行）");
-        }
+        await _application.WaitForPlatformSignalAsync(TimeSpan.FromSeconds(30), cancellationToken);
     }
 
     /// <summary>

@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using Microsoft.Extensions.Logging;
 using Wails.Net.Application.Options;
 using Wails.Net.Application.Platform;
+using Wails.Net.Application.Transport;
 using Wails.Net.Application.Windows;
 using Wails.Net.Events;
 
@@ -17,6 +18,7 @@ public class WindowManager : IWindowManager, IPlatformWindowAccessor
     /// 窗口字典，按 ID 索引。
     /// </summary>
     private readonly ConcurrentDictionary<uint, WebviewWindow> _windows = new();
+    private readonly ConcurrentDictionary<uint, (string Name, Action Close, bool HasEndpoint)> _hosted = new();
 
     /// <summary>
     /// 窗口名称字典，按名称索引（用于按名称查找）。
@@ -134,7 +136,52 @@ public class WindowManager : IWindowManager, IPlatformWindowAccessor
     /// <summary>
     /// 获取当前窗口数量。
     /// </summary>
-    public int Count => _windows.Count;
+    public int Count => _windows.Count + _hosted.Count;
+
+    /// <summary>解析传统网页窗口或可选宿主窗口的名称，用于窗口权限检查。</summary>
+    public string? GetWindowName(uint id) =>
+        _hosted.TryGetValue(id, out var hosted) ? hosted.Name : GetWindow(id)?.Name;
+
+    /// <summary>为平台宿主管理的窗口分配统一 ID。纯自绘窗口不需要消息端点。</summary>
+    public uint RegisterHostedWindow(string name, Action close, INativeIpcEndpoint? endpoint = null)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(name);
+        ArgumentNullException.ThrowIfNull(close);
+        var id = Interlocked.Increment(ref _nextWindowId) - 1;
+        if (!_windowNames.TryAdd(name, id)) throw new InvalidOperationException($"窗口名称重复：{name}");
+        _hosted[id] = (name, close, endpoint is not null);
+        try
+        {
+            if (endpoint is not null)
+            {
+                var ipc = _application?.NativeIpcTransport ?? throw new InvalidOperationException("原生 IPC 尚未就绪。");
+                ipc.RegisterEndpoint(id, endpoint);
+            }
+            return id;
+        }
+        catch
+        {
+            _hosted.TryRemove(id, out _);
+            _windowNames.TryRemove(new KeyValuePair<string, uint>(name, id));
+            throw;
+        }
+    }
+
+    /// <summary>平台窗口已关闭时释放注册及其消息端点，不重复关闭原生窗口。</summary>
+    public void UnregisterHostedWindow(uint id) => ReleaseHostedWindow(id, false);
+
+    private bool ReleaseHostedWindow(uint id, bool close)
+    {
+        if (!_hosted.TryRemove(id, out var hosted)) return false;
+        _windowNames.TryRemove(new KeyValuePair<string, uint>(hosted.Name, id));
+        if (hosted.HasEndpoint)
+        {
+            _application?.NativeIpcTransport?.UnregisterWindow(id);
+            Channels.ChannelManager.RemoveByWindow(id);
+        }
+        if (close) hosted.Close();
+        return true;
+    }
 
     /// <summary>
     /// 窗口创建事件，在新窗口创建后触发。
@@ -162,6 +209,8 @@ public class WindowManager : IWindowManager, IPlatformWindowAccessor
     /// <returns>新创建窗口的 ID。</returns>
     public uint CreateWebviewWindow(WebviewWindowOptions options)
     {
+        if (_platformApp is IHostedWindowPlatform)
+            throw new NotSupportedException("请通过当前 UI 宿主的窗口管理器创建窗口。");
         var id = Interlocked.Increment(ref _nextWindowId) - 1;
         var window = new WebviewWindow(id, options.Name, options);
 
@@ -261,6 +310,7 @@ public class WindowManager : IWindowManager, IPlatformWindowAccessor
     /// <param name="id">窗口 ID。</param>
     public void DestroyWindow(uint id)
     {
+        if (ReleaseHostedWindow(id, true)) return;
         if (_windows.TryGetValue(id, out var window))
         {
             ReleaseWindow(id, window);
@@ -337,6 +387,7 @@ public class WindowManager : IWindowManager, IPlatformWindowAccessor
     /// </summary>
     public void Clear()
     {
+        foreach (var id in _hosted.Keys) DestroyWindow(id);
         foreach (var id in _windows.Keys)
         {
             DestroyWindow(id);

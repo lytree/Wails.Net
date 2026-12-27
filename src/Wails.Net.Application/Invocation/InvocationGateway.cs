@@ -35,6 +35,7 @@ public sealed class InvocationGateway
     /// 用于将 <see cref="uint"/> 窗口 ID 解析为窗口名（窗口级 Capability 运行时隔离）。
     /// </summary>
     private Func<uint, WebviewWindow?>? _windowLookup;
+    internal Func<uint, string?>? HostedWindowNameLookup { get; set; }
 
     /// <summary>
     /// 构造调用网关。
@@ -288,7 +289,7 @@ public sealed class InvocationGateway
     /// </summary>
     /// <param name="windowId">窗口 ID，可为 null。</param>
     /// <returns>窗口名称；若 <paramref name="windowId"/> 为 null 或查找失败则返回 null。</returns>
-    private string? ResolveWindowName(uint? windowId)
+    internal string? ResolveWindowName(uint? windowId)
     {
         if (windowId is null || _windowLookup is null)
         {
@@ -297,7 +298,7 @@ public sealed class InvocationGateway
 
         try
         {
-            return _windowLookup(windowId.Value)?.Name;
+            return _windowLookup(windowId.Value)?.Name ?? HostedWindowNameLookup?.Invoke(windowId.Value);
         }
         catch
         {

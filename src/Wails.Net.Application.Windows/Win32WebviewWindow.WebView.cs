@@ -48,16 +48,34 @@ public sealed partial class Win32WebviewWindow
             EnsureRuntimeAvailable();
 
             var environment = await CreateEnvironmentAsync().ConfigureAwait(true);
+            if (_closed)
+            {
+                _initTcs.TrySetCanceled();
+                return;
+            }
             _environment = environment;
 
             var controller = await CreateControllerWithTimeoutAsync(environment, hwndPtr).ConfigureAwait(true);
+            if (_closed)
+            {
+                controller.Close();
+                _initTcs.TrySetCanceled();
+                return;
+            }
             await AttachControllerAsync(controller, recovering: false).ConfigureAwait(true);
 
             _initTcs.TrySetResult(true);
         }
         catch (Exception ex)
         {
-            _initTcs.TrySetException(ex);
+            // 窗口在异步创建期间关闭时，WebView2 会以 E_ABORT 结束初始化。
+            if (_closed && (ex is OperationCanceledException || ex.HResult == unchecked((int)0x80004004)))
+            {
+                _initTcs.TrySetCanceled();
+                return;
+            }
+            // 没有调用方等待初始化时也要观察故障。等待方仍然能收到原始异常。
+            if (_initTcs.TrySetException(ex)) _ = _initTcs.Task.Exception;
             if (ex is not OperationCanceledException)
             {
                 _runtimeBootstrap.ReportFailure(ex.Message);
@@ -111,15 +129,26 @@ public sealed partial class Win32WebviewWindow
         CoreWebView2Environment environment, IntPtr hwnd)
     {
         var createTask = environment.CreateCoreWebView2ControllerAsync(hwnd);
-        var completed = await Task.WhenAny(createTask, Task.Delay(EmbedTimeout)).ConfigureAwait(true);
-        if (completed != createTask)
+        try
         {
+            return await createTask.WaitAsync(EmbedTimeout).ConfigureAwait(true);
+        }
+        catch (TimeoutException) when (!createTask.IsFaulted)
+        {
+            _ = CloseLateControllerAsync(createTask);
             throw new TimeoutException(
                 $"等待 WebView2 控制器初始化超时（{EmbedTimeout.TotalSeconds:0} 秒）：" +
                 "WebView2 运行时未能完成初始化。");
         }
+    }
 
-        return await createTask.ConfigureAwait(true);
+    private static async Task CloseLateControllerAsync(Task<CoreWebView2Controller> pending)
+    {
+        try { (await pending.ConfigureAwait(true)).Close(); }
+        catch (Exception ex)
+        {
+            Application.Get()?.Logger?.LogDebug(ex, "回收超时的 WebView2 控制器时请求已终止");
+        }
     }
 
     /// <summary>

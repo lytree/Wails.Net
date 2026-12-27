@@ -390,7 +390,7 @@ public partial class Application
         // 仅当未设置 OnAfterStart 时，根据配置创建窗口。
         // 若用户在 OnAfterStart 中手动创建窗口，则跳过配置驱动创建，避免双重窗口。
         // 窗口在此处（UI 线程）创建，确保 Win32 窗口线程亲和性正确。
-        if (_options.OnAfterStart is null)
+        if (_options.OnAfterStart is null && _platformApp is not Platform.IHostedWindowPlatform)
         {
             CreateWindowsFromConfig();
         }
@@ -420,17 +420,25 @@ public partial class Application
 
         if (_platformApp is not null)
         {
-            LifecycleState = Hosting.ApplicationLifecycleState.PlatformStarted;
-            _platformStartedTcs.TrySetResult();
-            LifecycleState = Hosting.ApplicationLifecycleState.Running;
-
-            _logger?.LogInformation(
-                "应用已就绪，进入平台主循环：窗口数={WindowCount} 平台={Platform}",
-                _windowManager?.Count ?? 0, _platformApp.GetType().Name);
+            void Ready()
+            {
+                LifecycleState = Hosting.ApplicationLifecycleState.PlatformStarted;
+                _platformStartedTcs.TrySetResult(true);
+                LifecycleState = Hosting.ApplicationLifecycleState.Running;
+                _logger?.LogInformation(
+                    "应用已就绪，进入平台主循环：窗口数={WindowCount} 平台={Platform}",
+                    _windowManager?.Count ?? 0, _platformApp.GetType().Name);
+            }
 
             try
             {
-                _platformApp.Run();
+                if (_platformApp is Platform.IHostedWindowPlatform hosted)
+                    hosted.Run(Ready);
+                else
+                {
+                    Ready();
+                    _platformApp.Run();
+                }
             }
             catch (Exception ex)
             {
@@ -444,7 +452,7 @@ public partial class Application
         {
             // 无平台实现（纯 Server 模式降级）：直接置为就绪。
             LifecycleState = Hosting.ApplicationLifecycleState.PlatformStarted;
-            _platformStartedTcs.TrySetResult();
+            _platformStartedTcs.TrySetResult(true);
             LifecycleState = Hosting.ApplicationLifecycleState.Running;
             _logger?.LogInformation("应用已就绪（Server 模式，无平台主循环）");
         }

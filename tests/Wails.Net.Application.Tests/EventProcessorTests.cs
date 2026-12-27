@@ -12,6 +12,19 @@ namespace Wails.Net.Application.Tests;
 public sealed class EventProcessorTests
 {
     [Test]
+    public async Task Emit_UnsubscribeInsideCallback_PreservesOtherListeners()
+    {
+        var events = new EventProcessor();
+        var calls = new List<int>();
+        int id = 0;
+        id = events.On("close", _ => { calls.Add(1); events.Off(id); });
+        events.On("close", _ => calls.Add(2));
+        events.Emit("close");
+        events.Emit("close");
+        await Assert.That(string.Join(",", calls)).IsEqualTo("1,2,2");
+    }
+
+    [Test]
     public async Task On_SubscribesToEvent()
     {
         var processor = new EventProcessor();

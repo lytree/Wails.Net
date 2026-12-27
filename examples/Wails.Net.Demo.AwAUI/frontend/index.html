@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+  <title>混合工作台</title>
+  <style>
+    * { box-sizing:border-box }
+    body { margin:0; background:#103c38; color:#f3faf5; font:15px/1.6 "Microsoft YaHei UI",sans-serif }
+    main { min-height:100vh; display:grid; align-content:center; padding:28px clamp(26px,7vw,90px); background:radial-gradient(ellipse at top right,#20655b,transparent 68%) }
+    header { color:#90ebc3; font:600 12px/2 Consolas,monospace; letter-spacing:2px }
+    h1 { margin:10px 0 22px; font-size:clamp(24px,4vw,42px); font-weight:600 }
+    form { display:flex; flex-wrap:wrap; gap:10px }
+    input,button { border:1px solid #59817c; border-radius:8px; padding:12px 18px; font:inherit }
+    input { background:#113530; color:white; width:min(100%,340px) }
+    button { background:#9cebc6; color:#123d36; cursor:pointer; font-weight:600 }
+    button:hover { background:#cbffe2 }
+    output { margin-top:24px; font-size:18px; overflow-wrap:anywhere }
+    footer { margin-top:12px; color:#b8d5cf; font-size:14px }
+  </style>
+</head>
+<body>
+  <main>
+    <header>WEBVIEW2 &nbsp; / &nbsp; WAILS IPC</header>
+    <h1>从网页调用本地服务</h1>
+    <form>
+      <input aria-label="名称" value="WebView" maxlength="48" required>
+      <button>调用 Greet</button>
+    </form>
+    <output aria-live="polite">正在连接本地服务…</output>
+    <footer>等待自绘窗口发送消息…</footer>
+  </main>
+  <script type="module" src="./main.js"></script>
+</body>
+</html>

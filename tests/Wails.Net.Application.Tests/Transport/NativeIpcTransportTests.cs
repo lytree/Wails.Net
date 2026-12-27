@@ -18,6 +18,46 @@ namespace Wails.Net.Application.Tests.Transport;
 [NotInParallel]
 public sealed class NativeIpcTransportTests
 {
+    [Test]
+    public async Task RegisterEndpoint_RequiresObservedOrigin_UsesRealWindowId()
+    {
+        var (processor, _, events) = CreateProcessor();
+        var transport = new NativeIpcTransport(processor);
+        var endpoint = Substitute.For<INativeIpcEndpoint>();
+        transport.RegisterEndpoint(42, endpoint);
+        uint? sender = null;
+        events.On("probe", e => sender = e.SenderWindowID);
+        const string json = """{"id":"1","type":"event","windowId":5,"origin":"app://forged","payload":{"name":"probe","senderWindowId":5}}""";
+        await transport.HandleIncomingAsync(42, json);
+        await Assert.That(sender).IsNull();
+        endpoint.GetURL().Returns("app://workspace/index.html");
+        await transport.HandleIncomingAsync(42, json);
+        await Assert.That(sender).IsEqualTo(42u);
+        transport.UnregisterWindow(42);
+    }
+
+    [Test]
+    public async Task RegisterEndpoint_Replacement_DetachesStaleHandlerAndRoutesToNewPage()
+    {
+        var (processor, _, _) = CreateProcessor();
+        var transport = new NativeIpcTransport(processor);
+        var endpoint = Substitute.For<INativeIpcEndpoint>();
+        Func<string, Task>? handler = null;
+        endpoint.When(e => e.SetNativeMessageHandler(Arg.Any<Func<string, Task>?>()))
+            .Do(c => handler = (Func<string, Task>?)c.Args()[0]);
+        transport.RegisterEndpoint(7, endpoint);
+        var stale = handler!;
+        var (window, _, posted) = CreateStub();
+        transport.RegisterWindow(7, window);
+        await Assert.That(handler is null).IsTrue();
+        await stale(BuildCallMessageJson("old", "missing"));
+        await Assert.That(posted.Count).IsEqualTo(0);
+        await transport.PostToWindowAsync(7, "new");
+        await Assert.That(posted.Single()).IsEqualTo("new");
+        transport.UnregisterWindow(7);
+        await Assert.That(transport.RegisteredWindowCount).IsEqualTo(0);
+    }
+
     /// <summary>
     /// 创建 NSubstitute 桩实例，并捕获 SetNativeMessageHandler 的回调与 PostNativeMessageAsync 的入参。
     /// </summary>

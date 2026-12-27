@@ -403,7 +403,8 @@ public class EventProcessor
 
         lock (listeners)
         {
-            foreach (var listener in listeners)
+            // 关闭窗口可能在回调中同步退订；本轮固定订阅快照，变更从下一次派发生效。
+            foreach (var listener in listeners.ToArray())
             {
                 if (evt.IsCancelled)
                 {

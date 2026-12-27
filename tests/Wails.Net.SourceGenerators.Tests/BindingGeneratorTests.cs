@@ -122,7 +122,7 @@ public static class GeneratorRunner
     private static readonly IReadOnlyList<MetadataReference> References = BuildReferences();
 
     public static (GeneratorDriverRunResult RunResult, Compilation OutputCompilation, string GeneratedText)
-        Run(string source)
+        Run(string source, IIncrementalGenerator? generator = null)
     {
         var syntaxTree = CSharpSyntaxTree.ParseText(source);
         var compilation = CSharpCompilation.Create(
@@ -133,7 +133,7 @@ public static class GeneratorRunner
                 OutputKind.DynamicallyLinkedLibrary,
                 nullableContextOptions: Microsoft.CodeAnalysis.NullableContextOptions.Enable));
 
-        GeneratorDriver driver = CSharpGeneratorDriver.Create(new BindingSourceGenerator());
+        GeneratorDriver driver = CSharpGeneratorDriver.Create(generator ?? new BindingSourceGenerator());
         driver = driver.RunGeneratorsAndUpdateCompilation(compilation, out var outputCompilation, out _);
         var runResult = driver.GetRunResult();
         var generated = string.Join(

@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
+    <Description>Wails.Net 的可选 Windows AwAUI 自绘窗口与嵌入式 WebView 宿主。</Description>
+    <IsPackable>true</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Wails.Net.Application\Wails.Net.Application.csproj" />
+    <PackageReference Include="AwAUI.Desktop.Windows" />
+    <PackageReference Include="AwAUI.WebView.Desktop" />
+  </ItemGroup>
+</Project>

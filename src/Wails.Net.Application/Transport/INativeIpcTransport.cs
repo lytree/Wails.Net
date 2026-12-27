@@ -20,6 +20,10 @@ namespace Wails.Net.Application.Transport;
 /// </summary>
 public interface INativeIpcTransport : IWailsEventListener
 {
+    /// <summary>注册独立于顶层窗口实现的原生消息端点，对应 Wails v3 runtime_windows.go。</summary>
+    void RegisterEndpoint(uint windowId, INativeIpcEndpoint endpoint)
+        => throw new NotSupportedException("当前传输不支持嵌入式网页端点。");
+
     /// <summary>
     /// 注册窗口与其平台实现。
     /// <para>

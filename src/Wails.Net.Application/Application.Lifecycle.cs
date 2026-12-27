@@ -34,7 +34,9 @@ public partial class Application
     /// 与 <see cref="Hosting.DesktopHostedService.StartAsync"/> 等待该信号。
     /// 平台主循环抛异常时 SetException，使等待方快速失败。
     /// </summary>
-    private readonly TaskCompletionSource _platformStartedTcs = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly TaskCompletionSource<bool> _platformStartedTcs = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    internal void MarkPlatformExited() => _platformStartedTcs.TrySetResult(false);
 
     /// <summary>
     /// 当前生命周期状态（OPT-RUNTIME-002）。
@@ -70,14 +72,19 @@ public partial class Application
             return false;
         }
 
+        return await WaitForPlatformSignalAsync(timeout.Value);
+    }
+
+    // HostedService 已发起 Thread.Start，工作线程仍可能尚未进入 Run。
+    internal async Task<bool> WaitForPlatformSignalAsync(TimeSpan timeout, CancellationToken cancellationToken = default)
+    {
         try
         {
-            await _platformStartedTcs.Task.WaitAsync(timeout.Value);
-            return true;
+            return await _platformStartedTcs.Task.WaitAsync(timeout, cancellationToken);
         }
         catch (TimeoutException)
         {
-            _logger?.LogWarning("等待平台启动就绪超时（{Timeout}），继续启动流程", timeout.Value);
+            _logger?.LogWarning("等待平台启动就绪超时（{Timeout}），继续启动流程", timeout);
             return false;
         }
     }

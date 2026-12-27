@@ -14,6 +14,34 @@ namespace Wails.Net.Application.Tests;
 [NotInParallel]
 public sealed class MessageProcessorTests
 {
+    [Test]
+    public async Task CancelCall_SameIdInTwoWindows_IsolatedByWindow()
+    {
+        var bindings = new BindingManager();
+        bindings.Add(new CancellableService());
+        var processor = new MessageProcessor(bindings, new EventProcessor());
+        var name = GetBoundMethodName(bindings, "CancellableService", "LongOperation");
+        Task<ResponseMessage?> Send(uint windowId, bool cancel)
+        {
+            var message = cancel
+                ? CreateMessage("stop", "cancel", """{"callId":"same"}""")
+                : CreateMessage("same", "call", $$"""{"name":"{{name}}","args":[]}""");
+            message.WindowId = windowId;
+            return processor.ProcessAsync(message);
+        }
+
+        var first = Send(1, false);
+        var second = Send(2, false);
+        await Send(2, true);
+        var response = await second;
+        await Assert.That(first.IsCompleted).IsFalse();
+        await Send(1, true);
+        await Assert.That((await first)!.Type).IsEqualTo("error");
+        await Assert.That(response!.Type).IsEqualTo("error");
+        var error = (Dictionary<string, object?>)response.Result["error"]!;
+        await Assert.That(error["message"]?.ToString()).Contains("取消");
+    }
+
     /// <summary>
     /// 用于测试的服务类。方法标记 [Binding] 特性，由源生成器生成强类型调用器。
     /// 必须为 public 以便源生成器生成调用器代码。

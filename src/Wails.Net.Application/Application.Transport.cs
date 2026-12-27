@@ -205,6 +205,7 @@ public partial class Application
                     _serviceProvider,
                     gatewayLogger);
                 InvocationGateway.SetWindowLookup(GetWindow);
+                InvocationGateway.HostedWindowNameLookup = id => _windowManager?.GetWindowName(id);
 
                 // 同时将网关注入到 MessageProcessor（若已创建）。
                 _messageProcessor?.SetGateway(InvocationGateway);

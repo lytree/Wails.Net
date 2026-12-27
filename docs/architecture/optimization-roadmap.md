@@ -1,5 +1,12 @@
 # Wails.Net 架构优化修改文档
 
+### 2026-12-27 Windows 可选自绘宿主
+
+- [x] P1 已提取 `Wails.Net.Application.AwAUI`。在 Windows 项目中显式引用此模块，使用 `builder.UseAwAUI(windows => ...)`，在回调中通过 `OpenNative` 或 `OpenHybrid` 创建窗口。原有 WebView 项目继续使用 `UseWailsPlatform()`。
+- [x] [混合示例](../../examples/Wails.Net.Demo.AwAUI/Program.cs) 使用一个 STA 消息循环，按窗口分配 ID、注册 IPC 并在关闭时回收。混合窗口按小写主机名加载 `app://窗口名/index.html`，每个窗口一个网页。弹窗遮挡时显示网页快照。
+- [x] Windows 桌面执行 `dotnet run --project examples/Wails.Net.Demo.AwAUI -- --smoke` 验证绑定、事件、缩放、快照与多窗口。追加 `--native` 验证纯自绘窗口的端点数为零。
+- [ ] 后续范围包括同窗多网页、实时合成、平台菜单与系统对话框。
+
 ### 2026-12-19 实施跟踪
 
 - [x] 1–3 基准复核、.NET 10 补丁、Windows、SkiaSharp 和 TUnit 依赖更新。

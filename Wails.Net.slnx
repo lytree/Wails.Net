@@ -2,6 +2,8 @@
   <Folder Name="/demo/">
     <Project Path="examples/Wails.Net.Demo/Wails.Net.Demo.csproj" />
     <Project Path="examples/Wails.Net.Demo.Android/Wails.Net.Demo.Android.csproj" />
+    <Project Path="examples/Wails.Net.Demo.AwAUI/Wails.Net.Demo.AwAUI.csproj" />
+    <Project Path="examples/Wails.Net.Demo.AwAUI/Services/HybridDemo.Services.csproj" />
     <Project Path="examples/Wails.Net.Demo.Binding/Wails.Net.Demo.Binding.csproj" />
     <Project Path="examples/Wails.Net.Demo.CancelAsync/Wails.Net.Demo.CancelAsync.csproj" />
     <Project Path="examples/Wails.Net.Demo.Clipboard/Wails.Net.Demo.Clipboard.csproj" />
@@ -29,6 +31,7 @@
   </Folder>
   <Folder Name="/src/">
     <Project Path="src/Wails.Net.Application/Wails.Net.Application.csproj" />
+    <Project Path="src/Wails.Net.Application.AwAUI/Wails.Net.Application.AwAUI.csproj" />
     <Project Path="src/Wails.Net.Application.Windows/Wails.Net.Application.Windows.csproj" />
     <Project Path="src/Wails.Net.Application.Linux/Wails.Net.Application.Linux.csproj" />
     <Project Path="src/Wails.Net.Application.Android/Wails.Net.Application.Android.csproj" />

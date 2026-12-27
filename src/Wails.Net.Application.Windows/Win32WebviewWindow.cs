@@ -314,7 +314,7 @@ public sealed partial class Win32WebviewWindow : IWebviewWindowImpl, IDisposable
     /// <summary>
     /// 窗口是否已关闭。
     /// </summary>
-    private bool _closed;
+    private volatile bool _closed;
 
     /// <summary>
     /// 当前 URL。
@@ -1282,6 +1282,7 @@ public sealed partial class Win32WebviewWindow : IWebviewWindowImpl, IDisposable
         }
 
         _closed = true;
+        _initTcs.TrySetCanceled();
 
         // P1-9：先关闭 CDP 逐请求取消会话（Fetch.disable 释放暂停请求、退订事件），
         // 必须在 _webview 置空之前、于 UI 线程调用。对应 Go windowsRequestCancellation.close。

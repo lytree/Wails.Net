@@ -354,7 +354,10 @@ public sealed class EventMetadataSourceGenerator : IIncrementalGenerator
     /// <returns>转义后的字符串。</returns>
     private static string EscapeString(string s)
     {
-        return s.Replace("\\", "\\\\").Replace("\"", "\\\"");
+        // 引用程序集可能包含多行 CSS 和控制字符，按 C# 字符串字面量规则转义。
+        // quote: false 会保留内部双引号，故只剥离外层引号。
+        var literal = Microsoft.CodeAnalysis.CSharp.SymbolDisplay.FormatLiteral(s, quote: true);
+        return literal.Substring(1, literal.Length - 2);
     }
 
     /// <summary>

@@ -13,6 +13,17 @@ namespace Wails.Net.Application.Tests.Hosting;
 public sealed class ApplicationLifecycleHooksTests
 {
     [Test]
+    public async Task WaitForPlatformSignalAsync_BeforeUiThreadStarts_WaitsForActualSignal()
+    {
+        var app = new Application(new ApplicationOptions());
+        await Assert.That(await app.WaitUntilPlatformStartedAsync()).IsFalse();
+        var wait = app.WaitForPlatformSignalAsync(TimeSpan.FromSeconds(5));
+        await Assert.That(wait.IsCompleted).IsFalse();
+        app.MarkPlatformStartFailed(new InvalidOperationException("startup failed"));
+        await Assert.That(async () => await wait).ThrowsExactly<InvalidOperationException>();
+    }
+
+    [Test]
     public async Task RunBeforeStartHooks_ExecutesInRegistrationOrder_AndPassesApplication()
     {
         var hooks = new ApplicationLifecycleHooks();

@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Wails.Net.Application.AwAUI\Wails.Net.Application.AwAUI.csproj" />
+    <Compile Remove="Services\**\*.cs" />
+    <ProjectReference Include="Services\HybridDemo.Services.csproj" />
+    <PackageReference Include="AwAUI.Controls" />
+    <None Update="frontend\**\*" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\src\Wails.Net.Templates\content\App\frontend\wails-runtime\internal\*.js"
+          Link="frontend\runtime\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>
