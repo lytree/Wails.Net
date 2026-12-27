@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using TUnit.Core;
 using Wails.Net.Application.Bindings;
 using Wails.Net.Application.Commands;
@@ -26,6 +27,17 @@ public sealed class GeneratedBindingsTests
 
         [Binding]
         public int Add(int a, int b) => a + b;
+
+        [Binding]
+        public string DecodeSourceMetadata(
+            [BindingJsonContext(typeof(GeneratedBindingTestJsonContext))] GeneratedBindingPayload payload,
+            int? count, bool flag, string? note, CancellationToken ct) =>
+            $"{payload.Name}:{count?.ToString() ?? "null"}:{flag}:{note ?? "null"}:{ct.CanBeCanceled}";
+
+        [Binding]
+        public string MissingSourceMetadata(
+            [BindingJsonContext(typeof(GeneratedBindingTestJsonContext))] DateTime date) =>
+            date.ToString();
 
         [Binding(Name = "custom.greet")]
         public string Greet(string name) => $"Hello, {name}!";
@@ -114,6 +126,40 @@ public sealed class GeneratedBindingsTests
         await Assert.That(result["result"]?.ToString()).IsEqualTo("30");
     }
 
+    [Test]
+    public async Task Call_SourceMetadata_PreservesDtoNullableScalarsAndToken()
+    {
+        var bindings = new BindingManager();
+        bindings.Add(new GeneratedTestService());
+        using var json = JsonDocument.Parse("""[{"NAME":"hello"},12,true,"note"]""");
+        using var cts = new CancellationTokenSource();
+        var result = await bindings.Call("GeneratedTestService.DecodeSourceMetadata",
+            json.RootElement.EnumerateArray().ToArray(), cts.Token);
+        await Assert.That(result["error"]).IsNull();
+        await Assert.That(result["result"]?.ToString()).IsEqualTo("hello:12:True:note:True");
+
+        using var nullable = JsonDocument.Parse("""[{"name":"hello"},null,false]""");
+        var defaults = await bindings.Call("GeneratedTestService.DecodeSourceMetadata",
+            nullable.RootElement.EnumerateArray().ToArray());
+        await Assert.That(defaults["error"]).IsNull();
+        await Assert.That(defaults["result"]?.ToString()).IsEqualTo("hello:null:False:null:False");
+    }
+
+    [Test]
+    public async Task Call_SourceMetadata_InvalidScalarAndMissingContextFailClosed()
+    {
+        var bindings = new BindingManager();
+        bindings.Add(new GeneratedTestService());
+        using var invalid = JsonDocument.Parse("""[{"name":"hello"},"not-number",true,null]""");
+        var result = await bindings.Call("GeneratedTestService.DecodeSourceMetadata",
+            invalid.RootElement.EnumerateArray().ToArray());
+        await Assert.That(result["error"]).IsNotNull();
+
+        using var missing = JsonDocument.Parse("""["2026-12-27T12:00:00Z"]""");
+        var missingResult = await bindings.Call("GeneratedTestService.MissingSourceMetadata",
+            missing.RootElement.EnumerateArray().ToArray());
+        await Assert.That(missingResult["error"]).IsNotNull();
+    }
     /// <summary>
     /// 验证通过生成器调用器路径调用自定义命名方法返回正确结果。
     /// </summary>
@@ -263,4 +309,12 @@ public sealed class GeneratedBindingsTests
             GeneratedBindingRegistry.Remove(key);
         }
     }
+}
+
+public sealed record GeneratedBindingPayload(string Name);
+
+[JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase, PropertyNameCaseInsensitive = true)]
+[JsonSerializable(typeof(GeneratedBindingPayload))]
+internal sealed partial class GeneratedBindingTestJsonContext : JsonSerializerContext
+{
 }

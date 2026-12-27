@@ -795,6 +795,37 @@ public sealed class BindingSourceGenerator : IIncrementalGenerator
         return (false, null);
     }
 
+    private static string? GetArgumentJsonContext(IParameterSymbol parameter)
+    {
+        foreach (var attribute in parameter.GetAttributes())
+        {
+            if (attribute.AttributeClass?.ToDisplayString() == "Wails.Net.Application.Bindings.BindingJsonContextAttribute" &&
+                attribute.ConstructorArguments.Length == 1 &&
+                attribute.ConstructorArguments[0].Value is INamedTypeSymbol context)
+            {
+                return context.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
+            }
+        }
+
+        var type = parameter.Type;
+        if (type is INamedTypeSymbol named && named.ConstructedFrom.SpecialType == SpecialType.System_Nullable_T)
+        {
+            type = named.TypeArguments[0];
+        }
+
+        var builtIn = type.SpecialType is SpecialType.System_String or SpecialType.System_Boolean
+            or SpecialType.System_Byte or SpecialType.System_SByte or SpecialType.System_Int16 or SpecialType.System_UInt16
+            or SpecialType.System_Int32 or SpecialType.System_UInt32 or SpecialType.System_Int64 or SpecialType.System_UInt64
+            or SpecialType.System_Single or SpecialType.System_Double or SpecialType.System_Decimal or SpecialType.System_Char
+            or SpecialType.System_DateTime ||
+            type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat) is
+                "global::System.DateTimeOffset" or "global::System.Guid" or "global::System.TimeSpan" or
+                "global::System.DateOnly" or "global::System.TimeOnly" or "global::System.Uri" or
+                "global::System.Text.Json.JsonElement" or "global::System.Text.Json.JsonDocument" ||
+            type is IArrayTypeSymbol { Rank: 1, ElementType.SpecialType: SpecialType.System_Byte };
+
+        return builtIn ? "BindingArgumentJsonContext" : null;
+    }
     /// <summary>
     /// 生成参数反序列化和方法调用代码。
     /// </summary>
@@ -823,7 +854,16 @@ public sealed class BindingSourceGenerator : IIncrementalGenerator
                 var nullForgiving = isNullable ? "" : "!";
 
                 sb.AppendLine($"            var p{argIndex} = args.Length > {argIndex} && !args[{argIndex}].ValueKind.Equals(JsonValueKind.Null)");
-                sb.AppendLine($"                ? args[{argIndex}].Deserialize<{paramTypeStr}>(JsonOptions.DefaultSerializerOptions){nullForgiving}");
+                var context = GetArgumentJsonContext(param);
+                if (context is not null)
+                {
+                    sb.AppendLine($"                ? BindingArgumentJsonContext.ReadArgument<{paramTypeStr}>(args[{argIndex}], {context}.Default){nullForgiving}");
+                }
+                else
+                {
+                    // 保留未裁剪应用原有的复杂类型兼容路径。裁剪应用必须明确提供 source-generated context。
+                    sb.AppendLine($"                ? args[{argIndex}].Deserialize<{paramTypeStr}>(JsonOptions.DefaultSerializerOptions){nullForgiving}");
+                }
                 sb.AppendLine($"                : {defaultValue};");
                 callArgs.Add($"p{argIndex}");
                 argIndex++;

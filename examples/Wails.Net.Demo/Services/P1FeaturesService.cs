@@ -100,14 +100,14 @@ public class P1FeaturesService
     [Binding]
     public string GetApplicationStatus()
     {
-        var status = new
+        var status = new ApplicationStatusDto
         {
-            isRunning = _application.IsRunning,
-            shouldQuit = _application.ShouldQuit(),
-            hasPostShutdownHook = _application.Options.PostShutdown is not null,
-            hasShouldQuitHook = _application.Options.ShouldQuit is not null,
+            IsRunning = _application.IsRunning,
+            ShouldQuit = _application.ShouldQuit(),
+            HasPostShutdownHook = _application.Options.PostShutdown is not null,
+            HasShouldQuitHook = _application.Options.ShouldQuit is not null,
         };
-        return JsonSerializer.Serialize(status);
+        return JsonSerializer.Serialize(status, P1FeaturesJsonContext.Default.ApplicationStatusDto);
     }
 
     /// <summary>
@@ -131,25 +131,25 @@ public class P1FeaturesService
     {
         if (_updaterService is null)
         {
-            return JsonSerializer.Serialize(new { error = "UpdaterService 未注册" });
+            return JsonSerializer.Serialize(new UpdateErrorDto("UpdaterService 未注册"), P1FeaturesJsonContext.Default.UpdateErrorDto);
         }
 
         try
         {
             var manifest = await _updaterService.CheckForUpdatesAsync();
-            var result = new
+            var result = new UpdateStatusDto
             {
-                version = manifest.Version,
-                provider = manifest.ProviderName ?? "unknown",
-                downloadUrl = manifest.DownloadURL,
-                releaseNotes = manifest.ReleaseNotes ?? string.Empty,
-                isNewer = !string.IsNullOrEmpty(manifest.Version),
+                Version = manifest.Version,
+                Provider = manifest.ProviderName ?? "unknown",
+                DownloadUrl = manifest.DownloadURL,
+                ReleaseNotes = manifest.ReleaseNotes ?? string.Empty,
+                IsNewer = !string.IsNullOrEmpty(manifest.Version),
             };
-            return JsonSerializer.Serialize(result);
+            return JsonSerializer.Serialize(result, P1FeaturesJsonContext.Default.UpdateStatusDto);
         }
         catch (Exception ex)
         {
-            return JsonSerializer.Serialize(new { error = ex.Message });
+            return JsonSerializer.Serialize(new UpdateErrorDto(ex.Message), P1FeaturesJsonContext.Default.UpdateErrorDto);
         }
     }
 
@@ -166,6 +166,6 @@ public class P1FeaturesService
         }
 
         var names = _updaterService.Providers.Select(p => p.Name).ToArray();
-        return JsonSerializer.Serialize(names);
+        return JsonSerializer.Serialize(names, P1FeaturesJsonContext.Default.StringArray);
     }
 }

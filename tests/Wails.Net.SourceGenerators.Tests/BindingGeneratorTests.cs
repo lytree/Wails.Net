@@ -155,6 +155,8 @@ public class BindingGeneratorTests
         await Assert.That(generated).Contains("Greet");
         await Assert.That(generated).Contains("GeneratedBindingRegistry");
         await Assert.That(generated).Contains("ModuleInitializer");
+        await Assert.That(generated).Contains("BindingArgumentJsonContext.ReadArgument<string>");
+        await Assert.That(generated.Contains("Deserialize<string>(JsonOptions.DefaultSerializerOptions)", StringComparison.Ordinal)).IsFalse();
     }
 
     [Test]

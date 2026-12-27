@@ -316,7 +316,7 @@ public static async System.Threading.Tasks.Task<object?> GreetingService_GreetAs
 {
     var svc = (global::MyApp.GreetingService)instance;
     var p0 = args.Length > 0 && !args[0].ValueKind.Equals(JsonValueKind.Null)
-        ? args[0].Deserialize<string>(JsonOptions.DefaultSerializerOptions)!
+        ? BindingArgumentJsonContext.ReadArgument<string>(args[0], BindingArgumentJsonContext.Default)!
         : default(string)!;
     var result = await svc.GreetAsync(p0).ConfigureAwait(false);   // 直接方法调用，无 MethodInfo.Invoke 开销
     return result;
@@ -334,6 +334,20 @@ public static System.Threading.Tasks.Task<object?> GreetingService_Greet(
 ```
 
 调用器统一返回 `Task<object?>`，`CancellationToken` 参数按位置注入入参 `cancellationToken`，其余参数按顺序消费 `args`。
+
+**裁剪兼容的参数 JSON 契约（2026-12-27）**：字符串、布尔值、数字、字符、常用日期/时间、GUID、URI、JsonElement/JsonDocument、byte[] 及相关可空标量由框架内置 `BindingArgumentJsonContext` 提供强类型源生成元数据。参数值的缺位/null 规则不变，非法 JSON 仍由调用器返回类型错误。对于自定义 DTO、枚举和其他复杂参数，裁剪应用需在自己的代码中声明 `JsonSerializerContext`，并在参数上选择它：
+
+```csharp
+[JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
+    PropertyNameCaseInsensitive = true)]
+[JsonSerializable(typeof(MyPayload))]
+internal partial class AppJsonContext : JsonSerializerContext { }
+
+[Binding]
+public string Save([BindingJsonContext(typeof(AppJsonContext))] MyPayload payload) => payload.Name;
+```
+
+生成器直接引用 `AppJsonContext.Default`，以 `JsonTypeInfo<T>` 调用反序列化；缺失契约即拒绝调用，不回退反射。未标注复杂参数仍保留非裁剪应用原有兼容路径，该路径不是裁剪安全的，不能据此宣称整个 RPC 返回值/传输层已完全支持 NativeAOT。本次 Demo 的 P1 状态/更新响应也改为显式 DTO + 源生成契约，字段名保持不变，不关闭裁剪告警。
 
 ### 4.2 GeneratedBindingRegistry — [ModuleInitializer] 自动注册
 
