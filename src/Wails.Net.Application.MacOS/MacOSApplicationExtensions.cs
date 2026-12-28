@@ -1,9 +1,7 @@
 using Wails.Net.Application.Browser;
 using Wails.Net.Application.Hosting;
 using Wails.Net.Application.Managers;
-using Wails.Net.Application.Menus;
 using Wails.Net.Application.Platform;
-using Wails.Net.Application.SystemTray;
 
 namespace Wails.Net.Application;
 
@@ -57,9 +55,6 @@ public static class MacOSApplicationExtensions
         // 注册屏幕管理器服务，委托给 MacOSPlatformApp 的 NSScreen 屏幕实现。
         app.RegisterService(new ScreenManager(platformApp));
 
-        // 注册系统托盘管理器，委托给 MacOSSystemTray 的 NSStatusItem 实现。
-        app.SystemTrayManager = new MacOSSystemTrayManager();
-
         // 注册快捷键绑定管理器，委托给 MacOSKeyBindingManager 的 Carbon RegisterEventHotKey 实现。
         app.KeyBindingManager = new MacOSKeyBindingManager();
 
@@ -68,78 +63,5 @@ public static class MacOSApplicationExtensions
         app.BrowserManager = new MacOSBrowserManager();
 
         return app;
-    }
-
-    /// <summary>
-    /// macOS 平台系统托盘管理器实现。
-    /// 对应 Go 版 application.go 中的 SystemTrayManager。
-    /// 通过 MacOSSystemTray 创建和销毁托盘实例。
-    /// </summary>
-    private sealed class MacOSSystemTrayManager : ISystemTrayManager
-    {
-        /// <summary>
-        /// 托盘 ID 计数器。
-        /// </summary>
-        private int _nextTrayId;
-
-        /// <inheritdoc />
-        public ISystemTrayImpl CreateSystemTray(byte[] icon)
-        {
-            var tray = new MacOSSystemTray((uint)Interlocked.Increment(ref _nextTrayId));
-            tray.SetIcon(icon);
-            tray.Show();
-            return tray;
-        }
-
-        /// <inheritdoc />
-        public void DestroySystemTray(ISystemTrayImpl tray)
-        {
-            tray.Destroy();
-        }
-
-        /// <inheritdoc />
-        public void SetIcon(ISystemTrayImpl tray, byte[]? iconData)
-        {
-            if (iconData is not null)
-            {
-                tray.SetIcon(iconData);
-            }
-        }
-
-        /// <inheritdoc />
-        public void SetLabel(ISystemTrayImpl tray, string label)
-        {
-            tray.SetLabel(label);
-        }
-
-        /// <inheritdoc />
-        public void SetMenu(ISystemTrayImpl tray, Menu? menu)
-        {
-            tray.SetMenu(menu);
-        }
-
-        /// <inheritdoc />
-        public void SetTooltip(ISystemTrayImpl tray, string tooltip)
-        {
-            tray.SetTooltip(tooltip);
-        }
-
-        /// <inheritdoc />
-        public void Show(ISystemTrayImpl tray)
-        {
-            tray.Show();
-        }
-
-        /// <inheritdoc />
-        public void Hide(ISystemTrayImpl tray)
-        {
-            tray.Hide();
-        }
-
-        /// <inheritdoc />
-        public bool IsVisible(ISystemTrayImpl tray)
-        {
-            return tray is MacOSSystemTray;
-        }
     }
 }

@@ -27,7 +27,7 @@
 
   <!-- Windows TFM 专用属性 -->
   <PropertyGroup Condition="'$(TargetFramework)' == 'net10.0-windows10.0.19041.0'">
-    <UseWindowsForms>true</UseWindowsForms>
+    <UseWindowsForms>false</UseWindowsForms>
   </PropertyGroup>
 
   <!-- Linux TFM：WSL 调试器仅支持 Exe -->

@@ -24,80 +24,32 @@ public sealed partial class Win32WebviewWindow
 {
 
     /// <summary>
-    /// DragQueryFileW 的手动 P/Invoke 声明。
-    /// CsWin32 源生成器无法生成此函数，因此使用手动 DllImport 作为回退。
-    /// 对应 Win32 shell32.dll 中的 DragQueryFileW 函数。
-    /// </summary>
-    /// <param name="hDrop">HDROP 句柄。</param>
-    /// <param name="iFile">文件索引；0xFFFFFFFF 时返回文件数量。</param>
-    /// <param name="lpszFile">接收文件路径的缓冲区；null 时返回路径长度。</param>
-    /// <param name="cch">缓冲区大小（字符数）。</param>
-    /// <returns>iFile 为 0xFFFFFFFF 时返回文件数量；否则返回路径长度或复制字符数。</returns>
-    [DllImport("shell32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-    private static extern unsafe uint DragQueryFileW(IntPtr hDrop, uint iFile, char* lpszFile, uint cch);
-
-    /// <summary>
-    /// DragFinish 的手动 P/Invoke 声明。
-    /// CsWin32 源生成器无法生成此函数，因此使用手动 DllImport 作为回退。
-    /// 对应 Win32 shell32.dll 中的 DragFinish 函数。
-    /// </summary>
-    /// <param name="hDrop">要释放的 HDROP 句柄。</param>
-    [DllImport("shell32.dll", SetLastError = true)]
-    private static extern void DragFinish(IntPtr hDrop);
-
-    /// <summary>
-    /// DragQueryPoint 的手动 P/Invoke 声明。
-    /// 对应 Win32 shell32.dll 中的 DragQueryPoint 函数，获取 WM_DROPFILES 拖放位置（客户端区坐标）。
-    /// </summary>
-    /// <param name="hDrop">HDROP 句柄。</param>
-    /// <param name="lppt">接收坐标的 POINT 结构指针。</param>
-    /// <returns>若拖放发生在窗口客户端区返回非零，否则返回零。</returns>
-    [StructLayout(LayoutKind.Sequential)]
-    private struct Point
-    {
-        public int X;
-        public int Y;
-    }
-
-    [DllImport("shell32.dll", SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool DragQueryPoint(IntPtr hDrop, ref Point lppt);
-
-    /// <summary>
     /// 解析 WM_DROPFILES 消息中的拖放文件列表。
     /// 对应 Wails v3 Go 版本中的 parseDropFiles 方法。
-    /// 使用 Win32 DragQueryFileW 和 DragFinish API 获取文件路径数组。
+    /// 使用 CsWin32 生成的 Win32 DragQueryFileW 和 DragFinish API 获取文件路径数组。
     /// </summary>
     /// <param name="hDropPtr">HDROP 句柄值（来自 WM_DROPFILES 的 wParam）。</param>
     /// <returns>拖放的文件路径数组。</returns>
-    private unsafe string[] ParseDropFiles(nint hDropPtr)
+    private string[] ParseDropFiles(nint hDropPtr)
     {
-        // iFile = 0xFFFFFFFF 时返回拖放文件数量
-        var count = DragQueryFileW(hDropPtr, 0xFFFFFFFF, null, 0);
+        var hDrop = new global::Windows.Win32.UI.Shell.HDROP((IntPtr)hDropPtr);
+        var count = PInvoke.DragQueryFile(hDrop, 0xFFFFFFFFu, Span<char>.Empty);
 
         var files = new string[count];
         for (uint i = 0; i < count; i++)
         {
-            // 获取文件路径长度（不含 null 终止符）
-            var length = DragQueryFileW(hDropPtr, i, null, 0);
+            var length = PInvoke.DragQueryFile(hDrop, i, Span<char>.Empty);
             if (length == 0)
             {
                 continue;
             }
 
-            // 获取文件路径
-            var buffer = new char[length + 1];
-            fixed (char* ptr = buffer)
-            {
-                DragQueryFileW(hDropPtr, i, ptr, (uint)buffer.Length);
-            }
-
-            files[i] = new string(buffer, 0, (int)length);
+            var buffer = new char[length];
+            var copied = PInvoke.DragQueryFile(hDrop, i, buffer.AsSpan());
+            files[i] = new string(buffer, 0, (int)Math.Min(copied, length));
         }
 
-        // 释放拖放数据句柄
-        DragFinish(hDropPtr);
-
+        PInvoke.DragFinish(hDrop);
         return files;
     }
 
@@ -1233,7 +1185,7 @@ public sealed partial class Win32WebviewWindow
             return;
         }
 
-        var iconBytes = GenerateBadgeIcon(count.ToString(), System.Drawing.Color.Red);
+        var iconBytes = GenerateBadgeIcon(count.ToString(), 255, 0, 0);
         SetOverlayIcon(iconBytes, count.ToString());
     }
 
@@ -1246,7 +1198,7 @@ public sealed partial class Win32WebviewWindow
             return;
         }
 
-        var iconBytes = GenerateBadgeIcon(label, System.Drawing.Color.Blue);
+        var iconBytes = GenerateBadgeIcon(label, 0, 0, 255);
         SetOverlayIcon(iconBytes, label);
     }
 
@@ -1342,48 +1294,104 @@ public sealed partial class Win32WebviewWindow
     }
 
     /// <summary>
-    /// 生成带有文本的 ICO 字节数组，用于任务栏徽章。
-    /// 使用 System.Drawing 在内存中绘制文本，然后转换为 ICO 格式。
+    /// 使用 Win32 GDI（DIB Section + DrawTextW）绘制任务栏徽章，再编码为 PNG 字节。
+    /// 由 <see cref="WindowsPlatformApp.LoadIconFromBytes"/> 识别 PNG 后通过 WIC 转换为 HICON，不依赖 System.Drawing。
     /// </summary>
     /// <param name="text">徽章文本。</param>
-    /// <param name="backgroundColor">背景颜色。</param>
-    /// <returns>ICO 格式字节数组。</returns>
-    private static byte[] GenerateBadgeIcon(string text, System.Drawing.Color backgroundColor)
+    /// <param name="bgR">背景色 R 分量。</param>
+    /// <param name="bgG">背景色 G 分量。</param>
+    /// <param name="bgB">背景色 B 分量。</param>
+    /// <returns>PNG 格式字节数组。</returns>
+    private static unsafe byte[] GenerateBadgeIcon(string text, byte bgR, byte bgG, byte bgB)
     {
         const int size = 32;
-
-        using var bitmap = new System.Drawing.Bitmap(size, size, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
-        using (var g = System.Drawing.Graphics.FromImage(bitmap))
+        var bmi = new BITMAPINFO
         {
-            g.Clear(backgroundColor);
-
-            // 绘制文本
-            using var font = new System.Drawing.Font("Segoe UI", text.Length <= 2 ? 16f : 12f, System.Drawing.FontStyle.Bold);
-            using var brush = new System.Drawing.SolidBrush(System.Drawing.Color.White);
-
-            var sf = new System.Drawing.StringFormat
+            bmiHeader = new BITMAPINFOHEADER
             {
-                Alignment = System.Drawing.StringAlignment.Center,
-                LineAlignment = System.Drawing.StringAlignment.Center,
-            };
+                biSize = (uint)sizeof(BITMAPINFOHEADER),
+                biWidth = size,
+                biHeight = -size, // 自上而下 32bpp DIB
+                biPlanes = 1,
+                biBitCount = 32,
+                biCompression = 0, // BI_RGB
+            },
+        };
 
-            var rect = new System.Drawing.Rectangle(0, 0, size, size);
-            g.DrawString(text, font, brush, rect, sf);
+        void* bits = null;
+        var hbmp = PInvoke.CreateDIBSection(default(HDC), &bmi, DIB_USAGE.DIB_RGB_COLORS, &bits, default(HANDLE), 0);
+        var memDc = PInvoke.CreateCompatibleDC(default(HDC));
+        if (hbmp.IsNull || memDc.IsNull || bits == null)
+        {
+            if (!hbmp.IsNull) PInvoke.DeleteObject(hbmp);
+            if (!memDc.IsNull) PInvoke.DeleteDC(memDc);
+            return Win32BitmapHelper.EncodeBgraToPng(new byte[size * size * 4], size, size);
         }
 
-        // 将 Bitmap 转换为 HICON
-        var hIcon = bitmap.GetHicon();
+        var oldBitmap = PInvoke.SelectObject(memDc, hbmp);
+        var hfont = default(HFONT);
+        var oldFont = default(HGDIOBJ);
+
         try
         {
-            // 获取 ICO 字节
-            using var icon = System.Drawing.Icon.FromHandle(hIcon);
-            using var ms = new MemoryStream();
-            icon.Save(ms);
-            return ms.ToArray();
+            var span = new Span<byte>(bits, size * size * 4);
+            for (var i = 0; i < size * size; i++)
+            {
+                span[i * 4] = bgB;
+                span[i * 4 + 1] = bgG;
+                span[i * 4 + 2] = bgR;
+                span[i * 4 + 3] = 255;
+            }
+
+            var fontSize = text.Length <= 2 ? -20 : -14;
+            fixed (char* face = "Segoe UI")
+            {
+                hfont = PInvoke.CreateFont(
+                    fontSize, 0, 0, 0, 700, 0, 0, 0,
+                    FONT_CHARSET.DEFAULT_CHARSET,
+                    FONT_OUTPUT_PRECISION.OUT_DEFAULT_PRECIS,
+                    FONT_CLIP_PRECISION.CLIP_DEFAULT_PRECIS,
+                    FONT_QUALITY.CLEARTYPE_QUALITY,
+                    0,
+                    new PCWSTR(face));
+            }
+
+            oldFont = PInvoke.SelectObject(memDc, hfont);
+            _ = PInvoke.SetBkMode(memDc, BACKGROUND_MODE.TRANSPARENT);
+            _ = PInvoke.SetTextColor(memDc, new COLORREF(0x00FFFFFF));
+            var textRect = new RECT { left = 0, top = 0, right = size, bottom = size };
+            fixed (char* textPtr = text)
+            {
+                _ = PInvoke.DrawText(
+                    memDc, new PCWSTR(textPtr), text.Length, ref textRect,
+                    DRAW_TEXT_FORMAT.DT_CENTER | DRAW_TEXT_FORMAT.DT_VCENTER | DRAW_TEXT_FORMAT.DT_SINGLELINE);
+            }
+
+            // 强制不透明 Alpha（GDI 文本绘制会清零 Alpha 字节）。
+            for (var i = 0; i < size * size; i++)
+            {
+                span[i * 4 + 3] = 255;
+            }
+
+            var result = new byte[size * size * 4];
+            span.CopyTo(result);
+            return Win32BitmapHelper.EncodeBgraToPng(result, size, size);
         }
         finally
         {
-            PInvoke.DestroyIcon((HICON)hIcon);
+            if (!oldFont.IsNull)
+            {
+                PInvoke.SelectObject(memDc, oldFont);
+            }
+
+            PInvoke.SelectObject(memDc, oldBitmap);
+            if (!hfont.IsNull)
+            {
+                PInvoke.DeleteObject(hfont);
+            }
+
+            PInvoke.DeleteObject(hbmp);
+            PInvoke.DeleteDC(memDc);
         }
     }
 }

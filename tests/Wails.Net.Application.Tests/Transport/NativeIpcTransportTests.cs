@@ -19,6 +19,48 @@ namespace Wails.Net.Application.Tests.Transport;
 public sealed class NativeIpcTransportTests
 {
     [Test]
+    public async Task WaitForIpcReadyAsync_RequiresCurrentPageRoundTrip_ForBothHostTypes()
+    {
+        var (processor, _, _) = CreateProcessor();
+        var transport = new NativeIpcTransport(processor);
+        var (window, handlers, posted) = CreateStub();
+        window.GetURL().Returns("app://main/index.html");
+        transport.RegisterWindow(1, window);
+        var endpoint = Substitute.For<INativeIpcEndpoint>();
+        endpoint.GetURL().Returns("app://child/index.html");
+        string? challenge = null;
+        endpoint.PostNativeMessageAsync(Arg.Any<string>()).Returns(c =>
+        {
+            challenge = c.Arg<string>();
+            return Task.CompletedTask;
+        });
+        transport.RegisterEndpoint(2, endpoint);
+        const string hello = """{"type":"ipc.hello"}""";
+        var first = transport.WaitForIpcReadyAsync(1);
+        transport.BeginNavigation(1);
+        await handlers.Single()!(hello);
+        await transport.HandleIncomingAsync(2, hello);
+        await transport.HandleIncomingAsync(1, challenge!);
+        await Assert.That(first.IsCompleted).IsFalse();
+        await handlers.Single()!(posted.Single());
+        await Assert.That(first.IsCompletedSuccessfully).IsTrue();
+        var old = transport.WaitForIpcReadyAsync(2);
+        transport.BeginNavigation(2);
+        await Assert.That(old.IsCanceled).IsTrue();
+        var next = transport.WaitForIpcReadyAsync(2);
+        await transport.HandleIncomingAsync(2, challenge!);
+        await Assert.That(next.IsCompleted).IsFalse();
+        await transport.HandleIncomingAsync(2, hello);
+        await transport.HandleIncomingAsync(2, challenge!);
+        await Assert.That(next.IsCompletedSuccessfully).IsTrue();
+        transport.BeginNavigation(1);
+        var closing = transport.WaitForIpcReadyAsync(1);
+        transport.UnregisterWindow(1);
+        await Assert.That(closing.IsCanceled).IsTrue();
+        transport.UnregisterWindow(2);
+    }
+
+    [Test]
     public async Task RegisterEndpoint_RequiresObservedOrigin_UsesRealWindowId()
     {
         var (processor, _, events) = CreateProcessor();

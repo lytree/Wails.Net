@@ -3,20 +3,67 @@ using AwAUI.WebView;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Wails.Net.Application.Transport;
+using Wails.Net.Application.Webview;
+using System.Text;
 
 namespace Wails.Net.Application.AwAUI;
 
-internal sealed class AwAssets(AssetServer.AssetServer server) : WebResourceHandler
+// 全局处理器没有可信的窗口身份，只有每个控制器独立登记的处理器可以提供资源。
+internal sealed class UnboundAssets : WebResourceHandler
 {
+    public override Task<WebResourceResponse?> HandleAsync(WebResourceRequest request, CancellationToken ct) =>
+        Task.FromResult<WebResourceResponse?>(WebResourceResponse.FromText("Forbidden", statusCode: 403));
+}
+
+internal sealed class AwAssets(Application app, uint id, Uri source, CancellationToken closed) : WebResourceHandler
+{
+    private readonly WebviewRequestPipeline _pipeline = WebviewRequestPipeline.ForApplication(app);
+    private readonly string _origin = source.GetLeftPart(UriPartial.Authority);
+
     public override async Task<WebResourceResponse?> HandleAsync(WebResourceRequest request, CancellationToken ct)
     {
-        if (request.Uri.Scheme != "app" ||
+        if (closed.IsCancellationRequested || request.Uri.GetLeftPart(UriPartial.Authority) != _origin ||
+            (request.Headers.TryGetValue("Origin", out var origin) && origin != _origin) ||
             !WebResourceMimeTypes.TryExtractSafeRelativePath(request.Uri, "index.html", out var path))
             return WebResourceResponse.FromText("Forbidden", statusCode: 403);
 
-        var bytes = await server.ServeAsync("/" + path, request.Uri.Host).WaitAsync(ct).ConfigureAwait(false);
-        return bytes.Length == 0 ? WebResourceResponse.NotFound()
-            : WebResourceResponse.FromBytes(bytes, server.GetMimeType(path));
+        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(ct, closed);
+        var token = lifetime.Token;
+        byte[]? body = null;
+        if (request.Method == "POST")
+        {
+            if (origin != _origin || !path.StartsWith("wails/", StringComparison.Ordinal))
+                return WebResourceResponse.FromText("Forbidden", statusCode: 403);
+            if (request.ContentLength > IpcProtocol.MaxRuntimeBodyBytes)
+                return WebResourceResponse.FromText("Payload Too Large", statusCode: 413);
+            if (request.Content is { } content)
+            {
+                using var buffer = new MemoryStream();
+                var chunk = new byte[81920];
+                int count;
+                while ((count = await content.ReadAsync(chunk, token).ConfigureAwait(false)) > 0)
+                {
+                    if (buffer.Length + count > IpcProtocol.MaxRuntimeBodyBytes)
+                        return WebResourceResponse.FromText("Payload Too Large", statusCode: 413);
+                    buffer.Write(chunk, 0, count);
+                }
+                body = buffer.ToArray();
+            }
+        }
+        else if (request.Method is not ("GET" or "HEAD"))
+            return WebResourceResponse.FromText("Method Not Allowed", statusCode: 405);
+
+        var response = await _pipeline.HandleAsync(new WebviewRequest
+        {
+            Method = request.Method, Path = "/" + path, Query = request.Uri.Query,
+            WindowId = id, WindowName = source.Host, DocumentUrl = source.AbsoluteUri, Origin = _origin,
+            Headers = request.Headers, RequestBodyBytes = body,
+            RequestBody = body is null ? null : Encoding.UTF8.GetString(body)
+        }, token).ConfigureAwait(false);
+        var result = WebResourceResponse.FromBytes(response.Body, response.ContentType, response.StatusCode);
+        if (response.Headers is not null)
+            foreach (var (name, value) in response.Headers) result.AppendHeader(name, value);
+        return result;
     }
 }
 
@@ -30,6 +77,7 @@ internal sealed class AwEndpoint : INativeIpcEndpoint, IDisposable
     private volatile Func<string, Task>? _receive;
     private int _disposed;
     internal WebViewController Controller { get; }
+    internal CancellationToken Closed => _token;
     internal Uri Source { get; }
 
     internal AwEndpoint(string name, string entry, IDispatcher dispatcher, IServiceProvider services)

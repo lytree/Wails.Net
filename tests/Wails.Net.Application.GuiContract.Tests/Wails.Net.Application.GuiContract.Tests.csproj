@@ -9,6 +9,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <IsPackable>false</IsPackable>
     <!-- 共享契约库，不作为独立测试项目运行，由各平台测试项目引用并执行 -->
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
     <IsTestProject>false</IsTestProject>
     <EnableMSTestRunner>false</EnableMSTestRunner>
   </PropertyGroup>

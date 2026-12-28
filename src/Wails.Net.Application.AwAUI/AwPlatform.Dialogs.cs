@@ -1,3 +1,5 @@
+using AwAUI;
+using Wails.Net.Application.Platform;
 using AwAUI.Platform;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -10,7 +12,7 @@ internal sealed partial class AwPlatform
     private readonly CancellationTokenSource _closed = new();
 
     // 后端 IPC 可以来自工作线程；原生对话框必须在所属 STA 打开。退出后所有等待均解除。
-    private async Task<T> WithDialogOwner<T>(Func<PlatformServices, CancellationToken, Task<T>> action, T cancelled)
+    private async Task<T> WithDialogOwner<T>(Func<global::AwAUI.UI.Window, CancellationToken, Task<T>> action, T cancelled)
     {
         var dispatcher = _dispatcher;
         if (dispatcher is null || _stopping || _closed.IsCancellationRequested) return cancelled;
@@ -28,7 +30,7 @@ internal sealed partial class AwPlatform
                 completion.TrySetResult(cancelled);
                 return;
             }
-            try { completion.TrySetResult(await action(owner.Platform, _closed.Token)); }
+            try { completion.TrySetResult(await action(owner, _closed.Token)); }
             catch (OperationCanceledException) when (_closed.IsCancellationRequested) { completion.TrySetResult(cancelled); }
             catch (Exception ex) { completion.TrySetException(ex); }
         }
@@ -53,8 +55,9 @@ internal sealed partial class AwPlatform
         ArgumentNullException.ThrowIfNull(options);
         // AwAUI 的原生 MessageBox 仅支持系统按钮组合。不能将额外自定义按钮冒充为确认。
         var nativeButtons = ResolveButtonSet(options);
-        var index = await WithDialogOwner(async (platform, ct) =>
+        var index = await WithDialogOwner(async (owner, ct) =>
         {
+            var platform = owner.Platform;
             if (!platform.Dialogs.IsSupported) return -1;
             var result = await platform.Dialogs.ShowAsync(new MessageBoxOptions
             {
@@ -125,69 +128,95 @@ internal sealed partial class AwPlatform
         catch (Exception ex) { services.GetRequiredService<ILogger<AwPlatform>>().LogError(ex, "显示关于对话框失败"); }
     }
 
-    private static FilePickerOptions FileOptions(PlatformServices platform, string? title, string[]? filters, bool multiple, string? filename = null)
-    {
-        var result = new FilePickerOptions { Title = title, Owner = platform.Owner, AllowMultiple = multiple, SuggestedFileName = filename };
-        foreach (var filter in filters ?? [])
+#if WINDOWS
+    private Task<T?> WithFileOwner<T>(Func<nint, T?> pick) where T : class =>
+        WithDialogOwner<T?>((owner, ct) =>
         {
-            if (string.IsNullOrWhiteSpace(filter)) continue;
-            var pair = filter.Split('|', 2);
-            var type = new FilePickerFileType(pair[0]);
-            foreach (var pattern in pair[^1].Split(';', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
-                type.Patterns.Add(pattern);
-            if (type.Patterns.Count > 0) result.FileTypes.Add(type);
-        }
-        return result;
-    }
+            ct.ThrowIfCancellationRequested();
+            var hwnd = owner.TryGetPlatformHandle()?.Handle ?? 0;
+            return Task.FromResult(hwnd == 0 ? null : pick(hwnd));
+        }, null);
 
+    public Task<string?> OpenFileDialog(OpenFileDialogOptions options) =>
+        WithFileOwner(hwnd => WindowsPlatformApp.PickFiles(options, false, hwnd)?.FirstOrDefault());
+
+    public Task<string?> SaveFileDialog(SaveFileDialogOptions options) =>
+        WithFileOwner(hwnd => WindowsPlatformApp.PickSavePath(options, hwnd));
+
+    public Task<string[]?> OpenMultipleFilesDialog(OpenFileDialogOptions options) =>
+        WithFileOwner(hwnd => WindowsPlatformApp.PickFiles(options, true, hwnd));
+#else
     public Task<string?> OpenFileDialog(OpenFileDialogOptions options)
     {
         ArgumentNullException.ThrowIfNull(options);
-        return WithDialogOwner<string?>(async (platform, ct) =>
+        return WithDialogOwner<string?>(async (owner, ct) =>
         {
-            if (!platform.Files.IsSupported) return null;
-            var picker = FileOptions(platform, options.Title, options.Filters, false);
-            if (options.AllowDirectories && !options.AllowFiles)
+            var files = owner.Platform.Files;
+            if (!files.IsSupported) return null;
+            if (!options.AllowFiles && options.AllowDirectories)
             {
-                var folder = await platform.Files.PickFolderAsync(picker, ct);
-                if (folder.Error is { } error) throw error;
-                return folder.IsOk ? folder.Value?.Path : null;
+                var folder = await files.OpenFolderAsync(BuildFileOptions(options.Title, null, null)).ConfigureAwait(false);
+                return folder?.Path is { Length: > 0 } p ? p : null;
             }
-            var result = await platform.Files.PickFilesAsync(picker, ct);
-            if (result.Error is { } ex) throw ex;
-            return result.IsOk ? result.Value?.FirstOrDefault()?.Path : null;
+            var pickerOpts = ApplyMultiple(BuildFileOptions(options.Title, null, options.Filters), options.CanChooseMultiple);
+            var list = await files.OpenFilesAsync(pickerOpts).ConfigureAwait(false);
+            return list.FirstOrDefault(f => !string.IsNullOrEmpty(f.Path))?.Path;
         }, null);
     }
 
     public Task<string?> SaveFileDialog(SaveFileDialogOptions options)
     {
         ArgumentNullException.ThrowIfNull(options);
-        return WithDialogOwner<string?>(async (platform, ct) =>
+        return WithDialogOwner<string?>(async (owner, ct) =>
         {
-            if (!platform.Files.IsSupported) return null;
-            var picker = FileOptions(platform, options.Title, options.Filters, false, options.Filename);
-            var result = await platform.Files.PickSaveFileAsync(picker, ct);
-            if (result.Error is { } ex) throw ex;
-            return result.IsOk ? result.Value?.Path : null;
+            var files = owner.Platform.Files;
+            if (!files.IsSupported) return null;
+            var picker = BuildFileOptions(options.Title, options.Filename, options.Filters);
+            var saved = await files.SaveFileAsync(picker).ConfigureAwait(false);
+            return saved?.Path is { Length: > 0 } p ? p : null;
         }, null);
     }
 
     public Task<string[]?> OpenMultipleFilesDialog(OpenFileDialogOptions options)
     {
         ArgumentNullException.ThrowIfNull(options);
-        return WithDialogOwner<string[]?>(async (platform, ct) =>
+        return WithDialogOwner<string[]?>(async (owner, ct) =>
         {
-            if (!platform.Files.IsSupported) return null;
-            var picker = FileOptions(platform, options.Title, options.Filters, true);
-            if (options.AllowDirectories && !options.AllowFiles)
-            {
-                var folder = await platform.Files.PickFolderAsync(picker, ct);
-                if (folder.Error is { } error) throw error;
-                return folder.IsOk && folder.Value?.Path is { } path ? [path] : null;
-            }
-            var result = await platform.Files.PickFilesAsync(picker, ct);
-            if (result.Error is { } ex) throw ex;
-            return result.IsOk ? result.Value?.Select(f => f.Path).OfType<string>().ToArray() : null;
+            var files = owner.Platform.Files;
+            if (!files.IsSupported) return null;
+            var picker = ApplyMultiple(BuildFileOptions(options.Title, null, options.Filters), true);
+            var list = await files.OpenFilesAsync(picker).ConfigureAwait(false);
+            var paths = list.Select(f => f.Path).Where(p => !string.IsNullOrEmpty(p)).ToArray();
+            return paths.Length > 0 ? paths : null;
         }, null);
     }
+
+    private static FilePickerOptions ApplyMultiple(FilePickerOptions options, bool allowMultiple)
+    {
+        options.AllowMultiple = allowMultiple;
+        return options;
+    }
+
+    private static FilePickerOptions BuildFileOptions(string? title, string? fileName, string[]? filters)
+    {
+        var options = new FilePickerOptions { Title = title, SuggestedFileName = fileName };
+        if (filters is null) return options;
+        foreach (var filter in filters)
+        {
+            if (string.IsNullOrWhiteSpace(filter)) continue;
+            var patterns = new List<string>();
+            foreach (var part in filter.Split([';', ','], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            {
+                int start = part.IndexOf('*');
+                string pattern = start >= 0 ? part[start..].Trim() : part.Trim();
+                if (pattern.StartsWith("*.", StringComparison.Ordinal)) patterns.Add(pattern);
+            }
+            if (patterns.Count == 0) continue;
+            var type = new FilePickerFileType(filter.Trim());
+            foreach (var p in patterns) type.Patterns.Add(p);
+            options.FileTypes.Add(type);
+        }
+        return options;
+    }
+#endif
 }

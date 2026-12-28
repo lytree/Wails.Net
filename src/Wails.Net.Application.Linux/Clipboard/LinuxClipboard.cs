@@ -10,7 +10,7 @@ namespace Wails.Net.Application.Clipboard;
 /// 优先使用 xclip（支持 MIME 类型），不可用时回退到 xsel（仅支持纯文本）。
 /// 两者均不可用时操作为空操作，不抛出异常。
 /// </summary>
-public sealed class LinuxClipboard : IClipboardImpl
+public sealed class LinuxClipboard : IClipboardImpl, Managers.IClipboardManager
 {
     /// <summary>
     /// xclip 命令名称。

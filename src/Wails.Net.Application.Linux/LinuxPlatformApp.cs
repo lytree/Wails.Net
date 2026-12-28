@@ -33,6 +33,15 @@ namespace Wails.Net.Application.Platform;
 /// </summary>
 public sealed class LinuxPlatformApp : IPlatformApp
 {
+    private readonly Managers.DesktopSystemTrayManager _trays = new(
+        static _ => new LinuxSystemTray(), static tray => tray is LinuxSystemTray { IsVisible: true });
+
+    /// <inheritdoc />
+    public Managers.ISystemTrayManager SystemTrayManager => _trays;
+
+    /// <inheritdoc />
+    public Managers.IClipboardManager ClipboardManager { get; } = new Clipboard.LinuxClipboard();
+
     /// <summary>
     /// gsettings schema：org.gnome.desktop.interface，包含主题与强调色设置。
     /// </summary>
@@ -842,6 +851,7 @@ public sealed class LinuxPlatformApp : IPlatformApp
     /// <inheritdoc />
     public void Destroy()
     {
+        _trays.Dispose();
         // 停止系统级事件监听器。
         _systemEventWatcher?.Dispose();
         _systemEventWatcher = null;

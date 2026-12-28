@@ -2,7 +2,9 @@ using System.Drawing;
 using TUnit.Core;
 using Wails.Net.Application.Options;
 using Wails.Net.Application.Platform;
+using Windows.Win32;
 using Windows.Win32.Foundation;
+using Windows.Win32.Graphics.Gdi;
 
 namespace Wails.Net.Application.Windows.Tests;
 
@@ -104,26 +106,13 @@ public sealed class Win32TitleBarThemeButtonTests
     public async Task Draw_PaintsIconForEachMode(ThemeMode mode, bool dark)
     {
         var idle = RenderButton(mode, dark, hover: false, pressed: false);
-        try
-        {
-            var hovered = RenderButton(mode, dark, hover: true, pressed: false);
-            try
-            {
-                await Assert.That(CountForegroundPixels(idle, dark)).IsGreaterThan(0);
+        var hovered = RenderButton(mode, dark, hover: true, pressed: false);
 
-                // 悬停叠加的是低透明度底色，单看「前景像素数」不变，
-                // 直接比较两图是否有像素差异即可确认悬停态被绘制。
-                await Assert.That(HasDifferentPixels(idle, hovered)).IsTrue();
-            }
-            finally
-            {
-                hovered.Dispose();
-            }
-        }
-        finally
-        {
-            idle.Dispose();
-        }
+        await Assert.That(CountForegroundPixels(idle, dark)).IsGreaterThan(0);
+
+        // 悬停叠加的是低透明度底色，单看「前景像素数」不变，
+        // 直接比较两图是否有像素差异即可确认悬停态被绘制。
+        await Assert.That(HasDifferentPixels(idle, hovered)).IsTrue();
     }
 
     /// <summary>
@@ -134,69 +123,88 @@ public sealed class Win32TitleBarThemeButtonTests
     /// <param name="hover">是否悬停。</param>
     /// <param name="pressed">是否按下。</param>
     /// <returns>渲染结果，调用方负责释放。</returns>
-    private static Bitmap RenderButton(ThemeMode mode, bool dark, bool hover, bool pressed)
+    /// <summary>
+    /// 在纯色底上通过 Win32 GDI DIB Section 离屏渲染一次按钮，返回 BGRA 像素字节缓冲。
+    /// </summary>
+    private static unsafe byte[] RenderButton(ThemeMode mode, bool dark, bool hover, bool pressed)
     {
-        var bitmap = new Bitmap(37, 37);
-        using (var graphics = Graphics.FromImage(bitmap))
+        const int size = 37;
+        var bmi = new BITMAPINFO
         {
-            // 底色模拟标题栏：暗色 / 明亮两种纯色，便于按阈值统计前景像素。
-            graphics.Clear(dark ? Color.FromArgb(32, 32, 32) : Color.FromArgb(243, 243, 243));
+            bmiHeader = new BITMAPINFOHEADER
+            {
+                biSize = (uint)sizeof(BITMAPINFOHEADER),
+                biWidth = size,
+                biHeight = -size,
+                biPlanes = 1,
+                biBitCount = 32,
+                biCompression = 0,
+            },
+        };
+
+        void* bits = null;
+        var hbmp = PInvoke.CreateDIBSection(default(HDC), &bmi, DIB_USAGE.DIB_RGB_COLORS, &bits, default(HANDLE), 0);
+        var memDc = PInvoke.CreateCompatibleDC(default(HDC));
+        var old = PInvoke.SelectObject(memDc, hbmp);
+        try
+        {
+            var bg = dark ? (byte)32 : (byte)243;
+            var span = new Span<byte>(bits, size * size * 4);
+            for (var i = 0; i < size * size; i++)
+            {
+                span[i * 4] = bg;
+                span[i * 4 + 1] = bg;
+                span[i * 4 + 2] = bg;
+                span[i * 4 + 3] = 255;
+            }
+
             Win32TitleBarThemeButton.Draw(
-                graphics,
-                new Rectangle(0, 0, 37, 37),
+                memDc,
+                new RECT { left = 0, top = 0, right = size, bottom = size },
                 mode,
                 dark,
                 hover,
                 pressed);
-        }
 
-        return bitmap;
+            var result = new byte[span.Length];
+            span.CopyTo(result);
+            return result;
+        }
+        finally
+        {
+            PInvoke.SelectObject(memDc, old);
+            PInvoke.DeleteObject(hbmp);
+            PInvoke.DeleteDC(memDc);
+        }
     }
 
-    /// <summary>
-    /// 判断两张同尺寸位图是否存在像素差异。
-    /// </summary>
-    /// <param name="left">位图一。</param>
-    /// <param name="right">位图二。</param>
-    /// <returns>存在差异返回 true。</returns>
-    private static bool HasDifferentPixels(Bitmap left, Bitmap right)
+    /// <summary>判断两张同尺寸 BGRA 像素缓冲是否存在颜色差异（忽略 Alpha）。</summary>
+    private static bool HasDifferentPixels(byte[] left, byte[] right)
     {
-        for (var y = 0; y < left.Height; y++)
+        for (var i = 0; i < left.Length; i += 4)
         {
-            for (var x = 0; x < left.Width; x++)
+            if (left[i] != right[i] || left[i + 1] != right[i + 1] || left[i + 2] != right[i + 2])
             {
-                if (left.GetPixel(x, y) != right.GetPixel(x, y))
-                {
-                    return true;
-                }
+                return true;
             }
         }
 
         return false;
     }
 
-    /// <summary>
-    /// 统计「明显偏离底色」的像素数量。
-    /// </summary>
-    /// <param name="bitmap">渲染结果。</param>
-    /// <param name="dark">渲染时使用的明暗。</param>
-    /// <returns>前景像素数。</returns>
-    private static int CountForegroundPixels(Bitmap bitmap, bool dark)
+    /// <summary>统计「明显偏离底色」的像素数量。</summary>
+    private static int CountForegroundPixels(byte[] bitmap, bool dark)
     {
         var count = 0;
         var background = dark ? 32 : 243;
-        for (var y = 0; y < bitmap.Height; y++)
+        for (var i = 0; i < bitmap.Length; i += 4)
         {
-            for (var x = 0; x < bitmap.Width; x++)
+            var delta = Math.Abs(bitmap[i] - background)
+                        + Math.Abs(bitmap[i + 1] - background)
+                        + Math.Abs(bitmap[i + 2] - background);
+            if (delta > 90)
             {
-                var pixel = bitmap.GetPixel(x, y);
-                var delta = Math.Abs(pixel.R - background)
-                            + Math.Abs(pixel.G - background)
-                            + Math.Abs(pixel.B - background);
-                if (delta > 90)
-                {
-                    count++;
-                }
+                count++;
             }
         }
 

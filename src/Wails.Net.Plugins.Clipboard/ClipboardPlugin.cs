@@ -1,5 +1,6 @@
 using WailsApplication = Wails.Net.Application.Application;
 using Wails.Net.Application.Plugins;
+using Wails.Net.Application.Managers;
 using Microsoft.Extensions.DependencyInjection;
 using Wails.Net.Application.Commands;
 
@@ -46,40 +47,36 @@ public class ClipboardPlugin : IPlugin
         context.Permissions.DeclarePermission("clipboard:allow-read", "允许读取剪贴板内容");
         context.Permissions.DeclarePermission("clipboard:allow-write", "允许写入剪贴板内容");
 
-        context.Commands.MapCommand("clipboard.getText", (Func<ICommandContext, string>)(ctx =>
+        var commands = context.Commands;
+        commands.MapCommandAsync<string>("clipboard.getText", ctx =>
+            Read(ctx, m => m?.GetText() ?? string.Empty), ClipboardReadSecurity);
+        commands.MapCommandAsync<string>("clipboard.setText", (ctx, text) =>
+            Write(ctx, m => m.SetText(text)), ClipboardWriteSecurity);
+        commands.MapCommandAsync<string>("clipboard.getHTML", ctx =>
+            Read(ctx, m => m?.GetHTML() ?? string.Empty), ClipboardReadSecurity);
+        commands.MapCommandAsync<string, string, object?>("clipboard.setHTML", (ctx, html, fallback) =>
+            Write(ctx, m => m.SetHTML(html, fallback)), ClipboardWriteSecurity);
+        commands.MapCommandAsync<byte[]?>("clipboard.getImage", ctx =>
+            Read(ctx, m => m?.GetImage()), ClipboardReadSecurity);
+        commands.MapCommandAsync<byte[]>("clipboard.setImage", (ctx, image) =>
+            Write(ctx, m => m.SetImage(image)), ClipboardWriteSecurity);
+        commands.MapCommandAsync<object?>("clipboard.clear", ctx =>
+            Write(ctx, m => m.Clear()), ClipboardWriteSecurity);
+    }
+
+    private static Task<object?> Write(ICommandContext ctx, Action<IClipboardManager> action) =>
+        Read<object?>(ctx, manager =>
         {
-            var app = ctx.Services.GetService<WailsApplication>();
-            return app?.ClipboardManager?.GetText() ?? string.Empty;
-        }), ClipboardReadSecurity);
+            if (manager is not null) action(manager);
+            return null;
+        });
 
-        context.Commands.MapCommand("clipboard.setText", (Action<ICommandContext, string>)((ctx, text) =>
-        {
-            var app = ctx.Services.GetService<WailsApplication>();
-            app?.ClipboardManager?.SetText(text);
-        }), ClipboardWriteSecurity);
-
-        context.Commands.MapCommand("clipboard.getHTML", (Func<ICommandContext, string>)(ctx =>
-            ctx.Services.GetService<WailsApplication>()?.ClipboardManager?.GetHTML() ?? string.Empty), ClipboardReadSecurity);
-
-        context.Commands.MapCommand("clipboard.setHTML", (Action<ICommandContext, string, string>)((ctx, html, fallbackText) =>
-        {
-            var app = ctx.Services.GetService<WailsApplication>();
-            app?.ClipboardManager?.SetHTML(html, fallbackText);
-        }), ClipboardWriteSecurity);
-
-        context.Commands.MapCommand("clipboard.getImage", (Func<ICommandContext, byte[]?>)(ctx =>
-            ctx.Services.GetService<WailsApplication>()?.ClipboardManager?.GetImage()), ClipboardReadSecurity);
-
-        context.Commands.MapCommand("clipboard.setImage", (Action<ICommandContext, byte[]>)((ctx, imageData) =>
-        {
-            var app = ctx.Services.GetService<WailsApplication>();
-            app?.ClipboardManager?.SetImage(imageData);
-        }), ClipboardWriteSecurity);
-
-        context.Commands.MapCommand("clipboard.clear", (Action<ICommandContext>)(ctx =>
-        {
-            var app = ctx.Services.GetService<WailsApplication>();
-            app?.ClipboardManager?.Clear();
-        }), ClipboardWriteSecurity);
+    private static Task<T> Read<T>(ICommandContext ctx, Func<IClipboardManager?, T> action)
+    {
+        var app = ctx.Services.GetService<WailsApplication>();
+        var manager = ctx.Services.GetService<IClipboardManager>() ?? app?.ClipboardManager;
+        return app is null || manager is null
+            ? Task.FromResult(action(manager))
+            : app.InvokeOnMainThreadAsync(() => action(manager), ctx.CancellationToken);
     }
 }

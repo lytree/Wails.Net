@@ -53,7 +53,11 @@ public sealed record CapabilityManifestEntry(
 public sealed record CommandsManifest(
     string Version,
     DateTimeOffset GeneratedAt,
-    IReadOnlyList<CommandManifestEntry> Commands);
+    IReadOnlyList<CommandManifestEntry> Commands)
+{
+    /// <summary>编译期收集的 Wails v3 KnownEvents 事件名，兼容不带事件的旧清单。</summary>
+    public IReadOnlyList<string> Events { get; init; } = [];
+}
 
 /// <summary>
 /// 能力清单（capabilities.manifest.json）。
@@ -145,7 +149,11 @@ public static class ManifestGenerator
             })
             .ToArray();
 
-        return new CommandsManifest(ManifestVersion, DateTimeOffset.UtcNow, entries);
+        return new CommandsManifest(ManifestVersion, DateTimeOffset.UtcNow, entries)
+        {
+            Events = Wails.Net.Events.GeneratedEventsMetadata.KnownEvents.Select(field => field.Value)
+                .Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray()
+        };
     }
 
     private static string? ResolveResultType(Type? type)
@@ -156,34 +164,38 @@ public static class ManifestGenerator
         }
 
         var value = Nullable.GetUnderlyingType(type) ?? type;
-        // 自定义 DTO、字典和枚举的 JSON 形态取决于序列化选项，缺少契约时保留 unknown。
-        if (value.IsEnum || (!value.IsPrimitive && value != typeof(string) && value != typeof(decimal)
-            && value != typeof(Guid) && value != typeof(DateTime) && value != typeof(DateTimeOffset)
-            && value != typeof(TimeSpan)))
-        {
-            return null;
-        }
-        var mapped = TypeToTypeScript(value);
+        var mapped = MapType(value, true);
         return mapped == "object" ? null : value == type ? mapped : $"{mapped} | null";
     }
 
     /// <summary>
     /// 将 .NET 类型映射为 TypeScript 类型（P2-1）。
     /// 基础映射：字符串/字符→string、整数/浮点/十进制→number、布尔→boolean、
-    /// 枚举→string（前端以语义化字符串传参）、Guid/DateTime/TimeSpan→string、
-    /// 数组/集合→数组、可空类型剥壳、其余复杂类型→object。
+    /// 枚举输入允许字符串和数值，Guid/DateTime/TimeSpan 与字节数组映射为 string。
+    /// 集合和字典递归映射，DTO 优先使用命令源生成器提供的结构。
     /// </summary>
     /// <param name="type">.NET 类型。</param>
     /// <returns>TypeScript 类型字符串。</returns>
-    public static string TypeToTypeScript(Type type)
+    public static string TypeToTypeScript(Type type) => MapType(type, false);
+
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<Type, (string Input, string Output)> Shapes = new();
+
+    /// <summary>供命令源生成器注册 DTO 的输入和输出 JSON 结构，避免运行时枚举成员。</summary>
+    public static void RegisterCommandType(Type type, string input, string output) =>
+        Shapes.TryAdd(type, (input, output));
+
+    private static string MapType(Type type, bool result, int depth = 0)
     {
         ArgumentNullException.ThrowIfNull(type);
+        // 自定义集合可能实现 IEnumerable<Self>，避免递归展开无穷类型。
+        if (depth >= 8) return "unknown";
+        if (Shapes.TryGetValue(type, out var shape)) return result ? shape.Output : shape.Input;
 
         // 可空值类型剥壳：Nullable<T> → T
         var underlying = Nullable.GetUnderlyingType(type);
         if (underlying is not null)
         {
-            return TypeToTypeScript(underlying);
+            return MapType(underlying, result, depth + 1) + " | null";
         }
 
         if (type == typeof(string) || type == typeof(char))
@@ -214,25 +226,30 @@ public static class ManifestGenerator
 
         if (type.IsEnum)
         {
-            return "string";
+            return result ? "number" : "string | number";
         }
 
         if (type.IsArray)
         {
-            return $"{TypeToTypeScript(type.GetElementType()!)}[]";
+            if (type == typeof(byte[])) return "string";
+            return ArrayType(MapType(type.GetElementType()!, result, depth + 1));
         }
 
         // 常见集合类型 → 数组（IEnumerable<T>、List<T>、IReadOnlyList<T> 等）
-        if (type != typeof(string) &&
-            type.GetInterfaces().Append(type).Any(t =>
-                t.IsGenericType && t.GetGenericTypeDefinition() == typeof(IEnumerable<>)))
+        var contracts = type.GetInterfaces().Prepend(type).Where(t => t.IsGenericType).ToArray();
+        var map = contracts.FirstOrDefault(t => t.GetGenericTypeDefinition() == typeof(IDictionary<,>)
+            || t.GetGenericTypeDefinition() == typeof(IReadOnlyDictionary<,>));
+        if (map is not null) return $"Record<string, {MapType(map.GetGenericArguments()[1], result, depth + 1)}>";
+        var sequence = contracts.FirstOrDefault(t => t.GetGenericTypeDefinition() == typeof(IEnumerable<>));
+        if (sequence is not null)
         {
-            var elementType = type.GetGenericArguments()[0];
-            return $"{TypeToTypeScript(elementType)}[]";
+            return ArrayType(MapType(sequence.GetGenericArguments()[0], result, depth + 1));
         }
 
         return "object";
     }
+
+    private static string ArrayType(string element) => element.Contains('|') ? $"({element})[]" : $"{element}[]";
 
     /// <summary>
     /// 生成业务参数的 TypeScript 参数名（arg0/arg1…，与前端按位置传参的语义一致）。

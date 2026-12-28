@@ -40,6 +40,17 @@ public class CommandTypeScriptGenerator
         sb.AppendLine("import { wails } from '@wailsnet/runtime';");
         sb.AppendLine();
 
+        if (manifest.Events.Count > 0)
+        {
+            sb.AppendLine("export const eventNames = [");
+            foreach (var name in manifest.Events.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal))
+                sb.AppendLine($"  '{JsonEncodedText.Encode(name)}',");
+            sb.AppendLine("] as const;");
+            sb.AppendLine("export type EventName = typeof eventNames[number];");
+            sb.AppendLine("export const onEvent = (name: EventName, callback: (data: unknown) => void) => wails.events.on(name, callback);");
+            sb.AppendLine();
+        }
+
         if (manifest.Commands.Count == 0)
         {
             sb.AppendLine("// 未发现命令");
@@ -49,7 +60,7 @@ public class CommandTypeScriptGenerator
         var functions = new Dictionary<string, string>(StringComparer.Ordinal);
         var used = new HashSet<string>(StringComparer.Ordinal)
         {
-            "plugins", "wails", "arguments", "eval", "await", "break", "case", "catch", "class",
+            "plugins", "eventNames", "onEvent", "wails", "arguments", "eval", "await", "break", "case", "catch", "class",
             "const", "continue", "debugger", "default", "delete", "do", "else", "enum", "export",
             "extends", "false", "finally", "for", "function", "if", "implements", "import", "in",
             "instanceof", "interface", "let", "new", "null", "package", "private", "protected", "public",

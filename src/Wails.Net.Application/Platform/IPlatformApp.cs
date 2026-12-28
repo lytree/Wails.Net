@@ -16,6 +16,12 @@ public interface IPlatformApp
     /// </summary>
     string Name { get; }
 
+    /// <summary>平台拥有的托盘管理器，对应 Wails v3 systemtray.go。无托盘平台返回空。</summary>
+    Managers.ISystemTrayManager? SystemTrayManager => null;
+
+    /// <summary>平台默认剪贴板，对应 Wails v3 clipboard.go。无剪贴板平台返回空。</summary>
+    Managers.IClipboardManager? ClipboardManager => null;
+
     /// <summary>
     /// 获取平台原生能力描述。
     /// 对应 Wails v3 Go 版本 <c>App.Capabilities()</c> 方法，返回

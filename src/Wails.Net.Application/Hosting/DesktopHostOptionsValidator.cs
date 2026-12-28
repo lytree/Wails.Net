@@ -34,6 +34,16 @@ public sealed class DesktopHostOptionsValidator : IValidateOptions<DesktopHostOp
             failures.Add("Wails:Window:Height 必须大于 0。");
         }
 
+        var windows = options.App?.Windows ?? [];
+        for (var i = 0; i < windows.Count; i++)
+        {
+            var window = windows[i];
+            if (window.Width <= 0 || window.MinWidth < 0 || window.MinWidth > window.Width)
+                failures.Add($"Wails:App:Windows:{i} 的 Width 必须为正且不小于非负的 MinWidth。");
+            if (window.Height <= 0 || window.MinHeight < 0 || window.MinHeight > window.Height)
+                failures.Add($"Wails:App:Windows:{i} 的 Height 必须为正且不小于非负的 MinHeight。");
+        }
+
         if (string.IsNullOrWhiteSpace(options.Assets.DefaultDocument))
         {
             failures.Add("Wails:Assets:DefaultDocument 不能为空。");

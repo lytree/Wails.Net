@@ -45,6 +45,7 @@ internal sealed class MacScriptMessageHandler : NSObject, IWKScriptMessageHandle
     [Export("userContentController:didReceiveScriptMessage:")]
     public void DidReceiveScriptMessage(WKUserContentController userContentController, WKScriptMessage message)
     {
+        if (!message.FrameInfo.MainFrame) return;
         var body = message.Body?.ToString() ?? string.Empty;
         _window.HandleScriptMessage(body);
     }
@@ -154,6 +155,10 @@ internal sealed class MacNavigationDelegate : WKNavigationDelegate
     {
         _window = window;
     }
+
+    /// <inheritdoc />
+    public override void DidCommitNavigation(WKWebView webView, WKNavigation navigation) =>
+        WailsApplication.Get()?.BeginWindowNavigation(_window.Id);
 
     /// <inheritdoc />
     public override void DidFinishNavigation(WKWebView webView, WKNavigation navigation)

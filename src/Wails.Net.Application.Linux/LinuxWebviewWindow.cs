@@ -789,6 +789,8 @@ public sealed partial class LinuxWebviewWindow : IWebviewWindowImpl, IDisposable
         switch (args.LoadEvent)
         {
             case LoadEvent.Started:
+                app.BeginWindowNavigation(_id);
+                goto case LoadEvent.Redirected;
             case LoadEvent.Redirected:
                 // 页面开始加载或重定向，分发 URL 开始加载事件。
                 app.HandlePlatformEvent((uint)ApplicationEventType.URLStartsLoading);

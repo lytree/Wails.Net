@@ -34,6 +34,22 @@ public sealed class WebviewRequestPipeline
     private readonly Func<string, string?, CancellationToken, Task<byte[]?>> _assetHandler;
     private readonly Func<string, string> _mimeTypeResolver;
     private readonly ILogger<WebviewRequestPipeline>? _logger;
+    private Application? _application;
+
+    /// <summary>构造原生窗口和嵌入网页共用的 IPC、事件及资源管线，对应 Wails v3 assetserver.go。</summary>
+    public static WebviewRequestPipeline ForApplication(Application? application, AssetServer.AssetServer? server = null)
+    {
+        server ??= application?.AssetServer;
+        return new WebviewRequestPipeline(
+            async (body, id, origin, _) => application is null ? null :
+                await application.HandleWindowMessageAsync(body, id, origin).ConfigureAwait(false),
+            async (path, name, ct) => server is null ? null :
+                await server.ServeAsync(path, name).WaitAsync(ct).ConfigureAwait(false),
+            path => server?.GetMimeType(path) ?? "application/octet-stream")
+        {
+            _application = application
+        };
+    }
 
     /// <summary>
     /// 构造统一 WebView 请求管线。
@@ -133,7 +149,11 @@ public sealed class WebviewRequestPipeline
         }
 
         var body = request.RequestBody ?? "{}";
-        var response = await _ipcHandler(body, request.WindowId, request.Origin, cancellationToken).ConfigureAwait(false);
+        if (_application?.HandleSchemeHandshake(request.WindowId, body) is { } reply)
+            return WebviewResponse.Ok("application/json", System.Text.Encoding.UTF8.GetBytes(reply));
+        var origin = Uri.TryCreate(request.DocumentUrl, UriKind.Absolute, out var document)
+            ? document.GetLeftPart(UriPartial.Authority) : request.Origin;
+        var response = await _ipcHandler(body, request.WindowId, origin, cancellationToken).ConfigureAwait(false);
         if (response is null)
         {
             return WebviewResponse.JsonEmpty();
@@ -180,6 +200,12 @@ public sealed class WebviewRequestPipeline
     private async Task<WebviewResponse> HandleAssetAsync(WebviewRequest request, CancellationToken cancellationToken)
     {
         var path = NormalizeAssetPath(request.Path);
+        if (AssetRoutes.IsLocal(path) && _application?.ScopedAssets is { } scoped)
+        {
+            var response = await scoped.TryServeAsync(_application, request, path, _mimeTypeResolver, cancellationToken)
+                .ConfigureAwait(false);
+            if (response is not null) return response;
+        }
 
         // P2-12：dev 模式资产反向代理 —— 配置了 DevServerUrl 时优先把资源请求转发到前端
         // dev server（对应 Wails v3 internal/assetserver/build_dev.go 的 dev 代理）。

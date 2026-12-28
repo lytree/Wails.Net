@@ -5,8 +5,8 @@ namespace Wails.Net.Application.Hosting;
 /// <para>
 /// 显式建模 Host/UI/Window/Runtime/IPC 就绪阶段，避免调用方误用
 /// <see cref="IHostedService.StartAsync"/> 的返回语义（其仅表示初始化完成，不等价于 UI 就绪）。
-/// 对应优化路线图 §5.3 的生命周期阶段定义：
-/// HostStarted → PlatformStarted → FirstWindowCreated → RuntimeInjected → IpcReady → AppReady。
+/// 独立就绪节点通过 <see cref="IApplicationLifecycleState.WaitForMilestoneAsync"/> 等待。
+/// 窗口创建、平台启动和 Generic Host 启动之间没有固定的先后顺序。
 /// </para>
 /// </summary>
 public enum ApplicationLifecycleState

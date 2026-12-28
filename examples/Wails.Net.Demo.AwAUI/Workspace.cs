@@ -5,7 +5,7 @@ using App = Wails.Net.Application.Application;
 
 namespace HybridDemo;
 
-internal sealed class Workspace(AwWindowManager windows, AwWindow window, App app, GreetingService service, HybridChecks checks) : Component
+internal sealed partial class Workspace(AwWindowManager windows, AwWindow window, App app, GreetingService service, HybridChecks checks) : Component
 {
     private readonly State<string> _status = new("正在加载本地网页…");
     private readonly CancellationTokenSource _lifetime = new();

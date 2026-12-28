@@ -156,7 +156,7 @@ public partial class Application
     /// </summary>
     public IClipboardManager? ClipboardManager
     {
-        get => _clipboardManager;
+        get => _clipboardManager ?? _platformApp?.ClipboardManager;
         set => _clipboardManager = value;
     }
 
@@ -174,7 +174,7 @@ public partial class Application
     /// </summary>
     public ISystemTrayManager? SystemTrayManager
     {
-        get => _systemTrayManager;
+        get => _systemTrayManager ?? _platformApp?.SystemTrayManager;
         set => _systemTrayManager = value;
     }
 

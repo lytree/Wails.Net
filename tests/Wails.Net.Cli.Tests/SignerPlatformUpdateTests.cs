@@ -151,10 +151,10 @@ public sealed class SignerPlatformUpdateTests
     }
 
     [Test]
-    public async Task PlatformCommand_MapRidToWorkload_WinX64_ReturnsMauiWindows()
+    public async Task PlatformCommand_MapRidToWorkload_WinX64_ReturnsNull()
     {
         var workload = PlatformCommand.MapRidToWorkload("win-x64");
-        await Assert.That(workload).IsEqualTo("maui-windows");
+        await Assert.That(workload).IsNull();
     }
 
     [Test]

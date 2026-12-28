@@ -75,7 +75,7 @@ public class PositionerPlugin : IPlugin
                 return;
             }
 
-            // 获取鼠标位置（通过 System.Windows.Forms.Cursor.Position 或平台 API）
+            // 获取鼠标位置（通过 Win32 GetCursorPos 或平台 API）
             // 简化实现：使用屏幕中心作为后备
             var screen = WailsApplication.Get()?.ScreenManager?.GetPrimaryScreen();
             if (screen is not null)

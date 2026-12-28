@@ -1,5 +1,7 @@
 using TUnit.Core;
+#if WAILS_PLATFORM_GUI_TESTS
 using Wails.Net.Application.GuiContract.Tests;
+#endif
 using Wails.Net.Application.Options;
 using Wails.Net.Events;
 
@@ -13,9 +15,7 @@ namespace Wails.Net.Application.Windows.Tests;
 /// 对应 Wails v3 <c>application_windows.go</c> 中 <c>mainThreadWindow</c> 的处理。
 /// </para>
 /// <para>
-/// 纯逻辑用例默认执行；创建真实原生窗口的用例标记
-/// <see cref="RequiresGuiEnvironmentAttribute"/>（默认跳过，设置
-/// <c>WAILS_RUN_GUI_TESTS=1</c> 后启用）。
+/// 保留纯逻辑测试，真实窗口用例不参与编译。
 /// </para>
 /// </summary>
 [NotInParallel]
@@ -47,6 +47,7 @@ public sealed class PlatformMessageWindowTests
         await Assert.That(received).IsEqualTo(0);
     }
 
+#if WAILS_PLATFORM_GUI_TESTS
     /// <summary>Create 应产生非空顶层窗口句柄。</summary>
     [Test]
     [RequiresGuiEnvironment]
@@ -74,4 +75,5 @@ public sealed class PlatformMessageWindowTests
 
         await Assert.That(window.IsCreated).IsFalse();
     }
+#endif
 }

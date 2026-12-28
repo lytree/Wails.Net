@@ -12,7 +12,7 @@ namespace Wails.Net.Application.Platform;
 /// 在非 macOS 目标（<c>#if !MACOS</c>）保留骨架行为（空值/no-op），保证任意宿主编译。
 /// </para>
 /// </summary>
-public sealed class MacOSClipboard : IClipboardImpl
+public sealed class MacOSClipboard : IClipboardImpl, Managers.IClipboardManager
 {
     /// <summary>
     /// 剪贴板访问锁，串行化并发访问。

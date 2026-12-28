@@ -1,5 +1,7 @@
 using Wails.Net.Plugins.GlobalShortcut;
+#if WAILS_PLATFORM_GUI_TESTS
 using Wails.Net.Plugins.Notification;
+#endif
 using Wails.Net.Plugins.Clipboard;
 using Wails.Net.Plugins.Log;
 using Wails.Net.Plugins.Path;
@@ -416,6 +418,7 @@ public sealed class BuiltInPluginsExtendedTests
     }
 
     // ---------------------------------------------------------------------
+#if WAILS_PLATFORM_GUI_TESTS
     // NotificationPlugin
     // ---------------------------------------------------------------------
 
@@ -460,4 +463,5 @@ public sealed class BuiltInPluginsExtendedTests
         await Assert.That(names.Contains("notification.cancel")).IsTrue();
         await Assert.That(names.Contains("notification.showWithId")).IsTrue();
     }
+#endif
 }

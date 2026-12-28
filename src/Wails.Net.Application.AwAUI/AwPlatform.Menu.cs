@@ -4,6 +4,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Wails.Net.Application.Menus;
 using Wails.Net.Application.Menus.Context;
+using Wails.Net.Application.Platform;
 using Wails.Net.Application.Windows;
 
 namespace Wails.Net.Application.AwAUI;
@@ -87,7 +88,7 @@ internal sealed partial class AwPlatform
                 {
                     Text = item.Label ?? MenuRoleHelper.GetDefaultLabel(item.Role) ?? string.Empty,
                     Gesture = item.Accelerator ?? MenuRoleHelper.GetDefaultAccelerator(item.Role),
-                    IsEnabled = !item.IsDisabled && SupportsRole(item.Role),
+                    IsEnabled = !item.IsDisabled && SupportsRole(item.Role, window),
                     IsChecked = item.IsCheckbox || item.IsRadio ? item.Checked : null
                 };
                 if (item.Items.Count > 0 || item.IsSubMenu) entry.Submenu = Build(item, window);
@@ -97,19 +98,33 @@ internal sealed partial class AwPlatform
             return native;
         }
 
-        private static bool SupportsRole(MenuRole role) => role is MenuRole.None or MenuRole.Minimize or MenuRole.Maximize
-            or MenuRole.CloseWindow or MenuRole.Zoom or MenuRole.Quit or MenuRole.About or MenuRole.Fullscreen;
+        private bool SupportsRole(MenuRole role, Window window) => role is MenuRole.None or MenuRole.Minimize or MenuRole.Maximize
+            or MenuRole.CloseWindow or MenuRole.Zoom or MenuRole.Quit or MenuRole.About or MenuRole.Fullscreen
+            or MenuRole.ToggleFullScreen || MenuRoleHelper.EditorCommand(role) is not null &&
+                _owner._windows?.FindByWindow(window)?.Views.Count > 0;
 
-        private void Click(MenuItem item, Window window)
+        private async void Click(MenuItem item, Window window)
         {
-            if (_destroyed || item.IsDisabled || !SupportsRole(item.Role)) return;
+            if (_destroyed || item.IsDisabled || !SupportsRole(item.Role, window)) return;
             try
             {
+                if (MenuRoleHelper.EditorCommand(item.Role) is { } command)
+                {
+                    if (_owner._windows?.FindByWindow(window) is not { } host) return;
+                    // 同一物理窗口的其他网页可能保留选区，只有焦点所在文档可执行编辑命令。
+                    foreach (var view in host.Views)
+                    {
+                        if (_destroyed || window.IsClosed) return;
+                        await view.Controller.EvaluateScriptAsync($"document.hasFocus() && document.execCommand('{command}')");
+                    }
+                    return;
+                }
                 switch (item.Role)
                 {
                     case MenuRole.Minimize: window.Minimize(); return;
                     case MenuRole.Maximize:
                     case MenuRole.Zoom: window.ToggleMaximize(); return;
+                    case MenuRole.ToggleFullScreen:
                     case MenuRole.Fullscreen: window.WindowState = window.WindowState == WindowState.FullScreen ? WindowState.Normal : WindowState.FullScreen; return;
                     case MenuRole.CloseWindow: window.Close(); return;
                     case MenuRole.Quit: _owner.RequestMenuQuit(); return;

@@ -10,7 +10,7 @@
   </PropertyGroup>
   <!-- Windows TFM 专用属性 -->
   <PropertyGroup Condition="'$(TargetFramework)' == 'net10.0-windows10.0.19041.0'">
-    <UseWindowsForms>true</UseWindowsForms>
+    <UseWindowsForms>false</UseWindowsForms>
     <ApplicationManifest>app.manifest</ApplicationManifest>
   </PropertyGroup>
   <!-- Linux TFM 专用属性 -->

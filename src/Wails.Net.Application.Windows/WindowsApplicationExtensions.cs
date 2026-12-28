@@ -1,10 +1,9 @@
 using Wails.Net.Application.Browser;
 using Wails.Net.Application.Hosting;
 using Wails.Net.Application.Managers;
-using Wails.Net.Application.Menus;
 using Wails.Net.Application.Platform;
 using Wails.Net.Application.SystemTray;
-using Menu = Wails.Net.Application.Menus.Menu;
+using Wails.Net.Application.Windows;
 
 namespace Wails.Net.Application;
 
@@ -51,14 +50,11 @@ public static class WindowsApplicationExtensions
         var platformApp = new WindowsPlatformApp(app.Options);
         app.SetPlatformApp(platformApp);
 
-        // 注册对话框管理器服务，委托给 WindowsPlatformApp 的 WinForms 对话框实现。
+        // 注册对话框管理器服务，委托给 WindowsPlatformApp 的 Win32 IFileOpenDialog/IFileSaveDialog 实现。
         app.RegisterService(new DialogManager(platformApp));
 
-        // 注册屏幕管理器服务，委托给 WindowsPlatformApp 的 WinForms Screen 实现。
+        // 注册屏幕管理器服务，委托给 WindowsPlatformApp 的 Win32 显示器枚举实现。
         app.RegisterService(new ScreenManager(platformApp));
-
-        // 注册系统托盘管理器，委托给 Win32SystemTray 的 Shell_NotifyIconW 实现。
-        app.SystemTrayManager = new WindowsSystemTrayManager();
 
         // 注册快捷键绑定管理器，委托给 Win32KeyBindingManager 的 RegisterHotKey 实现。
         app.KeyBindingManager = new Win32KeyBindingManager();
@@ -75,66 +71,28 @@ public static class WindowsApplicationExtensions
     /// 对应 Go 版 application.go 中的 SystemTrayManager。
     /// 通过 Win32SystemTray 创建和销毁托盘实例。
     /// </summary>
-    private sealed class WindowsSystemTrayManager : ISystemTrayManager
+    public sealed class WindowsSystemTrayManager() : DesktopSystemTrayManager(
+        static _ => new Win32SystemTray(), static tray => tray is Win32SystemTray { IsVisible: true })
     {
-        /// <inheritdoc />
-        public ISystemTrayImpl CreateSystemTray(byte[] icon)
+        private PlatformMessageWindow? _listener;
+        private bool _disposed;
+
+        /// <summary>在 UI 线程接收主题变化和 Explorer 重启广播，对应 systemtray_windows.go。</summary>
+        public void ListenForSystemChanges()
         {
-            var tray = new Win32SystemTray();
-            tray.SetIcon(icon);
-            tray.Show();
-            return tray;
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            if (_listener is not null) return;
+            _listener = new PlatformMessageWindow();
+            _listener.Create();
         }
 
         /// <inheritdoc />
-        public void DestroySystemTray(ISystemTrayImpl tray)
+        public override void Dispose()
         {
-            tray.Destroy();
-        }
-
-        /// <inheritdoc />
-        public void SetIcon(ISystemTrayImpl tray, byte[]? iconData)
-        {
-            if (iconData is not null)
-            {
-                tray.SetIcon(iconData);
-            }
-        }
-
-        /// <inheritdoc />
-        public void SetLabel(ISystemTrayImpl tray, string label)
-        {
-            tray.SetLabel(label);
-        }
-
-        /// <inheritdoc />
-        public void SetMenu(ISystemTrayImpl tray, Menu? menu)
-        {
-            tray.SetMenu(menu);
-        }
-
-        /// <inheritdoc />
-        public void SetTooltip(ISystemTrayImpl tray, string tooltip)
-        {
-            tray.SetTooltip(tooltip);
-        }
-
-        /// <inheritdoc />
-        public void Show(ISystemTrayImpl tray)
-        {
-            tray.Show();
-        }
-
-        /// <inheritdoc />
-        public void Hide(ISystemTrayImpl tray)
-        {
-            tray.Hide();
-        }
-
-        /// <inheritdoc />
-        public bool IsVisible(ISystemTrayImpl tray)
-        {
-            return tray is Win32SystemTray win32Tray && win32Tray.IsVisible;
+            if (_disposed) return;
+            _disposed = true;
+            try { base.Dispose(); }
+            finally { _listener?.Dispose(); }
         }
     }
 }

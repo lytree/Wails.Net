@@ -5,6 +5,7 @@ using System.Runtime.InteropServices;
 using Wails.Net.Application.Dialogs;
 using Wails.Net.Application.Menus;
 using Wails.Net.Application.Menus.Context;
+using Wails.Net.Application.Windows;
 using Windows.Win32;
 using Windows.Win32.Foundation;
 using Windows.Win32.UI.WindowsAndMessaging;
@@ -458,18 +459,20 @@ public sealed class Win32Menu : IMenuImpl
 
         try
         {
-            // 从字节数据创建 GDI 位图句柄。
-            using var ms = new MemoryStream(bitmap);
-            using var bmp = new Bitmap(ms);
-            var hbitmap = bmp.GetHbitmap();
+            // 通过 WIC 解码 + Win32 DIB 创建 HBITMAP（不使用 System.Drawing）。
+            // HBITMAP 交由菜单项使用，与原有生命周期保持一致。
+            var hbitmap = Win32BitmapHelper.CreateHBitmapFromImageBytes(bitmap);
+            if (hbitmap.IsNull)
+            {
+                return;
+            }
 
-            // 通过 ModifyMenuW 实时更新菜单项位图，保留弹出式（MF_POPUP）属性。
             ModifyMenuW(
                 (IntPtr)_parentHmenu,
                 (uint)_position,
                 MENU_ITEM_FLAGS.MF_BYPOSITION | MENU_ITEM_FLAGS.MF_BITMAP | MENU_ITEM_FLAGS.MF_POPUP,
                 (UIntPtr)(IntPtr)_hmenu,
-                hbitmap);
+                (IntPtr)hbitmap);
         }
         catch
         {
@@ -523,26 +526,13 @@ public sealed class Win32Menu : IMenuImpl
     {
         try
         {
+            if (MenuRoleHelper.EditorCommand(role) is { } command)
+            {
+                SendEditorCommand(window, command);
+                return;
+            }
             switch (role)
             {
-                case MenuRole.Copy:
-                    SendEditorCommand(window, "copy");
-                    break;
-                case MenuRole.Cut:
-                    SendEditorCommand(window, "cut");
-                    break;
-                case MenuRole.Paste:
-                    SendEditorCommand(window, "paste");
-                    break;
-                case MenuRole.SelectAll:
-                    SendEditorCommand(window, "selectAll");
-                    break;
-                case MenuRole.Undo:
-                    SendEditorCommand(window, "undo");
-                    break;
-                case MenuRole.Redo:
-                    SendEditorCommand(window, "redo");
-                    break;
                 case MenuRole.Minimize:
                     window?.Minimise();
                     break;

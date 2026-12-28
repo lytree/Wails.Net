@@ -63,6 +63,25 @@ describe("Transport 通道选择（RH-IPC-04 二态收敛）", () => {
     delete (globalThis as { _wails?: unknown })._wails;
   });
 
+  it("原生窗口与嵌入网页使用同一就绪握手，忽略非法应答", () => {
+    const postMessage = vi.fn();
+    const addEventListener = vi.fn();
+    vi.stubGlobal("window", globalThis);
+    vi.stubGlobal("chrome", { webview: { postMessage, addEventListener } });
+    vi.stubGlobal("__wailsNative", undefined);
+    vi.stubGlobal("_wailsEmitEvent", undefined);
+    const transport = new Transport();
+    transport.init();
+    expect(postMessage).toHaveBeenCalledWith('{"type":"ipc.hello"}');
+    const data = JSON.stringify({ type: "ipc.challenge", id: "a".repeat(32) });
+    addEventListener.mock.calls[0]![1]({ data });
+    const bridge = (globalThis as unknown as { __wailsNative: { onMessage(s: string): void } }).__wailsNative;
+    bridge.onMessage(data);
+    bridge.onMessage('{"type":"ipc.challenge","id":"bad"}');
+    expect(postMessage.mock.calls).toEqual([['{"type":"ipc.hello"}'], [data], [data]]);
+    transport.destroy();
+  });
+
   it("无原生通道时，大消息用单次 scheme POST 发送，不再分块", async () => {
     // 非浏览器环境：init() 只读取 flags，不挂监听器，nativePost 保持 undefined。
     const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) =>

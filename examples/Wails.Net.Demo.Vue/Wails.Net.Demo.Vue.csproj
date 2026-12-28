@@ -12,7 +12,7 @@
   </PropertyGroup>
   <!-- Windows TFM：启用 WinForms + 应用清单（WSL2 调试器仅支持 Exe，故 net10.0 改 OutputType） -->
   <PropertyGroup Condition="'$(TargetFramework)' == 'net10.0-windows10.0.19041.0'">
-    <UseWindowsForms>true</UseWindowsForms>
+    <UseWindowsForms>false</UseWindowsForms>
     <ApplicationManifest>app.manifest</ApplicationManifest>
   </PropertyGroup>
   <!-- Linux TFM：WSL 调试器仅支持 Exe -->

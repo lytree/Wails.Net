@@ -128,7 +128,18 @@ internal sealed class DesktopHostedService : IHostedService, IDisposable
         // OPT-RUNTIME-002：等待平台就绪（默认 30s 超时）。
         // 使 Host.StartAsync 的返回语义与 UI 主循环就绪对齐，而非启动线程后立即返回。
         // 平台主循环异常时此处直接抛出，Host 启动失败可正确传播。
-        await _application.WaitForPlatformSignalAsync(TimeSpan.FromSeconds(30), cancellationToken);
+        try
+        {
+            if (!await _application.WaitForPlatformSignalAsync(TimeSpan.FromSeconds(30), cancellationToken))
+                throw new InvalidOperationException("平台在启动前退出或未在 30 秒内就绪。");
+        }
+        catch
+        {
+            _lifetime.StopApplication();
+            await StopAsync(CancellationToken.None).ConfigureAwait(false);
+            throw;
+        }
+        _lifetime.ApplicationStarted.Register(() => _application.SignalMilestone(ApplicationMilestone.HostStarted));
     }
 
     /// <summary>

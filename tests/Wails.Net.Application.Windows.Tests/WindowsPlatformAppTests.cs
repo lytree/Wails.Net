@@ -1,8 +1,10 @@
 using System.Text.RegularExpressions;
 using System.Threading;
 using TUnit.Core;
+#if WAILS_PLATFORM_GUI_TESTS
 using Wails.Net.Application.Dialogs;
 using Wails.Net.Application.GuiContract.Tests;
+#endif
 using Wails.Net.Application.Options;
 using Wails.Net.Application.Platform;
 
@@ -12,18 +14,26 @@ namespace Wails.Net.Application.Windows.Tests;
 /// WindowsPlatformApp 的单元测试（TUnit）。
 /// 测试线程身份判断、主题、强调色、标志位、对话框、屏幕信息等平台属性。
 /// 注意：此类测试线程身份和 GUI 操作，因此不并行执行。
-/// <para>
-/// 其中创建真实对话框/运行消息循环的用例属于 GUI 相关测试，默认禁用
-/// （标记 <see cref="RequiresGuiEnvironmentAttribute"/>，设置环境变量
-/// <c>WAILS_RUN_GUI_TESTS=1</c> 后启用）；纯逻辑用例保持默认执行。
-/// </para>
+/// 真实屏幕、对话框和消息循环用例仅保留源码。
 /// </summary>
 [NotInParallel]
 public sealed class WindowsPlatformAppTests
 {
+#if WAILS_PLATFORM_GUI_TESTS
+    private const byte VkReturn = 0x0D;
+    private const byte VkEscape = 0x1B;
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);
+
+    private static void PressKey(byte vk)
+    {
+        keybd_event(vk, 0, 0, UIntPtr.Zero);
+        keybd_event(vk, 0, 2, UIntPtr.Zero); // KEYEVENTF_KEYUP
+    }
     /// <summary>
     /// 在 STA 线程上执行指定操作，并等待完成。
-    /// WinForms 对话框需要 STA 线程。
+    /// 原生 COM 文件对话框需要 STA 线程。
     /// </summary>
     /// <param name="action">要执行的操作。</param>
     private static void RunOnSTAThread(Action action)
@@ -62,6 +72,7 @@ public sealed class WindowsPlatformAppTests
         return result;
     }
 
+#endif
     [Test]
     public async Task Constructor_SetsName()
     {
@@ -140,6 +151,7 @@ public sealed class WindowsPlatformAppTests
         await Assert.That((bool)flags["SingleInstance"]!).IsFalse();
     }
 
+#if WAILS_PLATFORM_GUI_TESTS
     [Test]
     public async Task GetPrimaryScreen_ReturnsNonNull()
     {
@@ -175,19 +187,13 @@ public sealed class WindowsPlatformAppTests
         Exception? caught = null;
         var completed = false;
 
-        // 操作：在 STA 线程上启动消息循环，用 WinForms Timer 在同一线程调用 Destroy()
+        // 操作：在 STA 线程上启动消息循环，定时触发 Destroy() 退出消息循环
         // PostQuitMessage 投递到调用线程的消息队列，因此必须在同一线程调用
         var thread = new Thread(() =>
         {
             try
             {
-                using var timer = new System.Windows.Forms.Timer { Interval = 200 };
-                timer.Tick += (s, e) =>
-                {
-                    timer.Stop();
-                    app.Destroy();
-                };
-                timer.Start();
+                using var timer = new System.Threading.Timer(_ => app.Destroy(), null, TimeSpan.FromMilliseconds(200), Timeout.InfiniteTimeSpan);
                 app.Run();
                 completed = true;
             }
@@ -205,6 +211,7 @@ public sealed class WindowsPlatformAppTests
         await Assert.That(completed).IsTrue();
     }
 
+#endif
     [Test]
     public async Task Destroy_DoesNotThrow()
     {
@@ -215,6 +222,7 @@ public sealed class WindowsPlatformAppTests
         await Assert.That(() => app.Destroy()).ThrowsNothing();
     }
 
+#if WAILS_PLATFORM_GUI_TESTS
     [Test]
     [RequiresGuiEnvironment]
     public async Task ShowMessageDialog_ReturnsValidIndex()
@@ -225,13 +233,7 @@ public sealed class WindowsPlatformAppTests
         // 操作：在 STA 线程上显示消息对话框，用 Timer 自动发送回车键关闭
         var result = RunOnSTAThread<int>(() =>
         {
-            using var timer = new System.Windows.Forms.Timer { Interval = 500 };
-            timer.Tick += (s, e) =>
-            {
-                timer.Stop();
-                System.Windows.Forms.SendKeys.SendWait("{ENTER}");
-            };
-            timer.Start();
+            using var timer = new System.Threading.Timer(_ => PressKey(VkReturn), null, TimeSpan.FromMilliseconds(500), Timeout.InfiniteTimeSpan);
 
             var task = app.ShowMessageDialog("标题", "消息", DialogStyle.Info, new[] { "确定" });
             return task.GetAwaiter().GetResult();
@@ -251,13 +253,7 @@ public sealed class WindowsPlatformAppTests
         // 操作：在 STA 线程上打开文件对话框，用 Timer 自动发送 Esc 键取消
         var result = RunOnSTAThread<string?>(() =>
         {
-            using var timer = new System.Windows.Forms.Timer { Interval = 500 };
-            timer.Tick += (s, e) =>
-            {
-                timer.Stop();
-                System.Windows.Forms.SendKeys.SendWait("{ESC}");
-            };
-            timer.Start();
+            using var timer = new System.Threading.Timer(_ => PressKey(VkEscape), null, TimeSpan.FromMilliseconds(500), Timeout.InfiniteTimeSpan);
 
             var task = app.OpenFileDialog(new OpenFileDialogOptions { Title = "测试" });
             return task.GetAwaiter().GetResult();
@@ -277,13 +273,7 @@ public sealed class WindowsPlatformAppTests
         // 操作：在 STA 线程上打开保存对话框，用 Timer 自动发送 Esc 键取消
         var result = RunOnSTAThread<string?>(() =>
         {
-            using var timer = new System.Windows.Forms.Timer { Interval = 500 };
-            timer.Tick += (s, e) =>
-            {
-                timer.Stop();
-                System.Windows.Forms.SendKeys.SendWait("{ESC}");
-            };
-            timer.Start();
+            using var timer = new System.Threading.Timer(_ => PressKey(VkEscape), null, TimeSpan.FromMilliseconds(500), Timeout.InfiniteTimeSpan);
 
             var task = app.SaveFileDialog(new SaveFileDialogOptions { Title = "测试" });
             return task.GetAwaiter().GetResult();
@@ -303,13 +293,7 @@ public sealed class WindowsPlatformAppTests
         // 操作：在 STA 线程上打开多文件对话框，用 Timer 自动发送 Esc 键取消
         var result = RunOnSTAThread<string[]?>(() =>
         {
-            using var timer = new System.Windows.Forms.Timer { Interval = 500 };
-            timer.Tick += (s, e) =>
-            {
-                timer.Stop();
-                System.Windows.Forms.SendKeys.SendWait("{ESC}");
-            };
-            timer.Start();
+            using var timer = new System.Threading.Timer(_ => PressKey(VkEscape), null, TimeSpan.FromMilliseconds(500), Timeout.InfiniteTimeSpan);
 
             var task = app.OpenMultipleFilesDialog(new OpenFileDialogOptions { Title = "测试" });
             return task.GetAwaiter().GetResult();
@@ -334,17 +318,12 @@ public sealed class WindowsPlatformAppTests
         // 操作与断言：在 STA 线程上显示关于对话框，用 Timer 自动关闭
         await Assert.That(() => RunOnSTAThread(() =>
         {
-            using var timer = new System.Windows.Forms.Timer { Interval = 500 };
-            timer.Tick += (s, e) =>
-            {
-                timer.Stop();
-                System.Windows.Forms.SendKeys.SendWait("{ENTER}");
-            };
-            timer.Start();
+            using var timer = new System.Threading.Timer(_ => PressKey(VkReturn), null, TimeSpan.FromMilliseconds(500), Timeout.InfiniteTimeSpan);
             app.ShowAboutDialog("TestApp", "测试应用", null);
         })).ThrowsNothing();
     }
 
+#endif
     [Test]
     public async Task SetIcon_DoesNotThrow_WithNullIcon()
     {

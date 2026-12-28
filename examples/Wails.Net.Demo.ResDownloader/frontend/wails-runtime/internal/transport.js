@@ -107,8 +107,12 @@ export class Transport {
         });
     }
     /** 初始化通道检测与下行监听。幂等。 */
-    init() {
+    init(nativeOnly = false) {
         if (this.initialized)
+            return;
+        const localPage = typeof window !== "undefined" &&
+            (window.location?.protocol === "wails:" || window.location?.hostname === "wails.localhost");
+        if (nativeOnly && !localPage && (typeof window === "undefined" || !this.detectNativePost()))
             return;
         this.initialized = true;
         const flags = readRuntimeFlags();
@@ -120,10 +124,36 @@ export class Transport {
             // 非浏览器环境（如测试）：跳过通道初始化。
             return;
         }
-        this.nativePost = this.detectNativePost();
+        this.nativePost = flags?.schemeOnly ? undefined : this.detectNativePost();
         this.registerDownlink();
+        if (!this.serverMode && this.nativePost) {
+            try {
+                this.nativePost('{"type":"ipc.hello"}');
+            }
+            catch {
+                if (localPage)
+                    void this.handshakeScheme();
+            }
+        }
+        else if (!this.serverMode && localPage) {
+            void this.handshakeScheme();
+        }
         if (this.serverMode)
             this.connectWs();
+    }
+    async handshakeScheme() {
+        const post = (body) => fetch(this.messageUrl, {
+            method: "POST", headers: this.buildHeaders(), body,
+        });
+        try {
+            const response = await post('{"type":"ipc.hello"}');
+            if (!response.ok)
+                return;
+            const challenge = await response.text();
+            if (/^\{"type":"ipc\.challenge","id":"[0-9a-f]{32}"\}$/.test(challenge))
+                await post(challenge);
+        }
+        catch { /* 旧宿主不支持握手，业务消息仍可独立调用。 */ }
     }
     /** 释放资源（清理 WS 与监听器）。 */
     destroy() {
@@ -166,7 +196,9 @@ export class Transport {
             // 注意：探测键必须是 WailsBridge 而非 wails——本包自身会挂载 window.wails.invoke，
             // 用 wails.invoke 探测会在任意平台产生误判，把消息发进自己的 API。
             return (s) => {
-                w.WailsBridge.invoke(s);
+                const reply = w.WailsBridge.invoke(s);
+                if (reply)
+                    this.onNativeMessage(reply);
             };
         }
         return undefined;
@@ -249,13 +281,18 @@ export class Transport {
         const body = opts?.channel != null && payload !== null && typeof payload === "object"
             ? { ...payload, channelId: opts.channel }
             : payload;
-        void this.dispatch({ id, type, payload: body });
+        void this.dispatch({ id, type, payload: body }).catch(error => {
+            const pending = this.pending.get(id);
+            this.pending.delete(id);
+            if (pending && !pending.cancelled)
+                pending.reject(error);
+        });
         return promise;
     }
     /** 发起一次无需响应的发送（event.emit / drag / contextmenu）。 */
     send(type, payload) {
         this.ensureInit();
-        void this.dispatch({ id: this.nextId(), type, payload });
+        void this.dispatch({ id: this.nextId(), type, payload }).catch(error => console?.error?.("[wails] send failed:", error));
     }
     /** 取消一个进行中的调用。 */
     cancel(callId) {
@@ -408,7 +445,18 @@ export class Transport {
             headers: this.buildHeaders(),
             body,
         });
-        await this.handleHttpResponse(resp);
+        if (!resp.ok)
+            throw new Error(`IPC HTTP ${resp.status}`);
+        const text = await resp.text();
+        if (!text) {
+            if (this.pending.has(msg.id))
+                throw new Error("IPC 响应为空");
+            return;
+        }
+        const response = JSON.parse(text);
+        if (this.pending.has(msg.id) && response?.id !== msg.id)
+            throw new Error("IPC 响应 ID 不匹配");
+        this.handleResponse(response);
     }
     /**
      * 构造 HTTP 请求头（OPT-IPC-002）。
@@ -433,20 +481,13 @@ export class Transport {
             console?.error?.("[wails] cancel failed:", err);
         }
     }
-    async handleHttpResponse(resp) {
-        try {
-            const text = await resp.text();
-            if (!text)
-                return;
-            const data = JSON.parse(text);
-            this.handleResponse(data);
-        }
-        catch {
-            /* ignore */
-        }
-    }
     onNativeMessage(json) {
         try {
+            if (/^\{"type":"ipc\.challenge","id":"[0-9a-f]{32}"\}$/.test(json)) {
+                if (!this.serverMode)
+                    this.nativePost?.(json);
+                return;
+            }
             const data = JSON.parse(json);
             if (data && data.type === "event" && typeof data.name === "string") {
                 const evt = data;
@@ -511,4 +552,6 @@ export function bindingId(fullName) {
 const transportHost = globalThis;
 transportHost.__wailsTransport ?? (transportHost.__wailsTransport = new Transport());
 export const transport = transportHost.__wailsTransport;
+// 仅加载模块而未发起业务调用的桌面页面也需要接收宿主事件。
+transport.init(true);
 //# sourceMappingURL=transport.js.map

@@ -144,6 +144,7 @@ public sealed class DesktopApplicationBuilder
             var events = sp.GetRequiredService<EventProcessor>();
             return new Application(options, bindings, events, sp);
         });
+        Services.AddSingleton<IApplicationLifecycleState>(sp => sp.GetRequiredService<Application>());
 
         // 注册统一 IPC 传输策略（OPT-IPC-003 / RH-IPC-02 第 4 点）。
         // 桌面模式与 Server 模式走同一策略：原生通道判定、主传输与 fallback 链、
@@ -320,6 +321,12 @@ public sealed class DesktopApplicationBuilder
 
         var routes = application.AssetServer?.Routes ?? new Wails.Net.AssetServer.Routes.AssetRoutes();
         var hasRoutes = false;
+        if (desktopOpts.Assets.ScopedFiles.Count > 0)
+        {
+            application.ScopedAssets = new ScopedAssetRoutes(desktopOpts.Assets,
+                host.Services.GetRequiredService<PermissionManager>());
+            hasRoutes = true;
+        }
         foreach (var plugin in _plugins)
         {
             if (plugin.FrontendAssets is not { } assets)

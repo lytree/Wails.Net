@@ -226,10 +226,10 @@ internal sealed class PlatformCommand : CliCommandBase
     /// <returns>工作负载名称，若无需额外工作负载则返回 null。</returns>
     internal static string? MapRidToWorkload(string rid)
     {
-        // Windows 桌面应用需要 maui-windows 工作负载（用于 WPF/WinForms）
+        // Windows 桌面应用使用 CsWin32 Win32/COM API 与 WebView2，仅依赖 Microsoft.NETCore.App，无需额外桌面工作负载
         if (rid.StartsWith("win-", StringComparison.OrdinalIgnoreCase))
         {
-            return "maui-windows";
+            return null;
         }
 
         // Android 平台需要 android 工作负载（.NET Android SDK）

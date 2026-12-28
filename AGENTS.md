@@ -366,7 +366,7 @@ $env:WAILS_RUN_GUI_TESTS='1'; dotnet run --project tests/Wails.Net.Application.W
 
 #### 平台特定测试
 
-- **Windows 测试**：必须在 Windows 上运行（依赖 Win32 API、注册表、WinForms 剪贴板）
+- **Windows 测试**：必须在 Windows 上运行（依赖 Win32 API、注册表、Win32 剪贴板）
   ```bash
   dotnet run --project tests/Wails.Net.Application.Windows.Tests/Wails.Net.Application.Windows.Tests.csproj
   ```

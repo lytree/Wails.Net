@@ -1,10 +1,7 @@
 using System.Collections.Concurrent;
-using System.Drawing;
 using System.IO;
 using System.Runtime.InteropServices;
 using Microsoft.Win32;
-using Microsoft.Win32.SafeHandles;
-using System.Windows.Forms;
 using Wails.Net.Application.Dialogs;
 using Wails.Net.Application.Menus;
 using Wails.Net.Application.Options;
@@ -13,17 +10,14 @@ using Wails.Net.Application.Windows;
 using Windows.Win32;
 using Windows.Win32.Foundation;
 using Windows.Win32.Graphics.Dwm;
+using Windows.Win32.Graphics.Gdi;
+using Windows.Win32.System.Com;
 using Windows.Win32.UI.HiDpi;
+using Windows.Win32.UI.Shell;
+using Windows.Win32.UI.Shell.Common;
 using Windows.Win32.UI.WindowsAndMessaging;
 using Menu = Wails.Net.Application.Menus.Menu;
 using Screen = Wails.Net.Application.Screens.Screen;
-using WinFormsMessageBox = System.Windows.Forms.MessageBox;
-using WinFormsMessageBoxButtons = System.Windows.Forms.MessageBoxButtons;
-using WinFormsMessageBoxDefaultButton = System.Windows.Forms.MessageBoxDefaultButton;
-using WinFormsMessageBoxIcon = System.Windows.Forms.MessageBoxIcon;
-using WinFormsOpenFileDialog = System.Windows.Forms.OpenFileDialog;
-using WinFormsSaveFileDialog = System.Windows.Forms.SaveFileDialog;
-using WinFormsScreen = System.Windows.Forms.Screen;
 
 namespace Wails.Net.Application.Platform;
 
@@ -55,11 +49,6 @@ public sealed class WindowsPlatformApp : IPlatformApp
     internal const uint WmApp = 0x8000;
 
     /// <summary>
-    /// 单实例通知消息：WM_APP + 1。
-    /// </summary>
-    internal const uint WmAppSingleInstance = WmApp + 1;
-
-    /// <summary>
     /// 主线程 Action 执行消息：WM_APP + 2。
     /// </summary>
     internal const uint WmAppDispatchAction = WmApp + 2;
@@ -68,11 +57,6 @@ public sealed class WindowsPlatformApp : IPlatformApp
     /// 平台事件分发消息：WM_APP + 3，wParam 携带事件 ID。
     /// </summary>
     internal const uint WmAppPlatformEvent = WmApp + 3;
-
-    /// <summary>
-    /// ERROR_ALREADY_EXISTS（183）：CreateMutex 创建已存在的命名互斥体时 GetLastError 返回此值。
-    /// </summary>
-    private const int ErrorAlreadyExists = 183;
 
     /// <summary>
     /// WM_SETICON（0x0080）：设置窗口图标消息。
@@ -159,13 +143,10 @@ public sealed class WindowsPlatformApp : IPlatformApp
     /// </summary>
     private readonly ConcurrentQueue<Action> _actionQueue = new();
 
-    /// <summary>
-    /// 单实例命名互斥体句柄，保持存活以持有锁。
-    /// </summary>
-    private SafeFileHandle? _singleInstanceMutex;
+    private readonly WindowsSingleInstance _singleInstance = new();
 
     /// <inheritdoc />
-    public void ReleaseSingleInstanceLock() => Interlocked.Exchange(ref _singleInstanceMutex, null)?.Dispose();
+    public void ReleaseSingleInstanceLock() => _singleInstance.Dispose();
 
     /// <summary>
     /// 当前应用实例（静态引用），供 WndProc 回调访问队列。
@@ -193,7 +174,13 @@ public sealed class WindowsPlatformApp : IPlatformApp
     /// 平台层顶层隐藏消息窗口，用于接收系统广播（如 <c>WM_SETTINGCHANGE</c>）并在
     /// 无 webview 窗口时也能发出主题变化事件（P1-10 补全）。
     /// </summary>
-    private PlatformMessageWindow? _platformMessageWindow;
+    private readonly WindowsApplicationExtensions.WindowsSystemTrayManager _trays = new();
+
+    /// <inheritdoc />
+    public Managers.ISystemTrayManager SystemTrayManager => _trays;
+
+    /// <inheritdoc />
+    public Managers.IClipboardManager ClipboardManager { get; } = new global::Wails.Net.Application.Clipboard.WindowsClipboard();
 
     /// <summary>
     /// 应用级明暗主题模式（Wails.Net 扩展），默认跟随系统。
@@ -311,28 +298,75 @@ public sealed class WindowsPlatformApp : IPlatformApp
     /// <inheritdoc />
     public Screen? GetPrimaryScreen()
     {
-        // 使用 WinForms Screen 获取主屏幕信息并转换为 Wails.Net Screen。
-        var primary = WinFormsScreen.PrimaryScreen;
-        return primary is null ? null : ToScreen(primary, isPrimary: true);
+        var screens = GetScreens();
+        return screens.FirstOrDefault(static s => s.IsPrimary) ?? screens.FirstOrDefault();
     }
 
     /// <inheritdoc />
     public Screen[] GetScreens()
     {
-        // 枚举所有屏幕并转换为 Wails.Net Screen 数组。
-        var allScreens = WinFormsScreen.AllScreens;
-        if (allScreens is null || allScreens.Length == 0)
+        return EnumerateMonitors();
+    }
+
+    /// <summary>
+    /// 使用 CsWin32 <c>EnumDisplayMonitors</c> / <c>GetMonitorInfoW</c> / <c>GetDpiForMonitor</c> 枚举显示器。
+    /// </summary>
+    private static unsafe Screen[] EnumerateMonitors()
+    {
+        var monitors = new List<HMONITOR>();
+        MONITORENUMPROC callback = (HMONITOR hMonitor, HDC hdcMonitor, RECT* lprcMonitor, LPARAM dwData) =>
+        {
+            monitors.Add(hMonitor);
+            return true;
+        };
+
+        _ = PInvoke.EnumDisplayMonitors(default(HDC), null, callback, default);
+        GC.KeepAlive(callback);
+        if (monitors.Count == 0)
         {
             return Array.Empty<Screen>();
         }
 
-        var result = new Screen[allScreens.Length];
-        for (var i = 0; i < allScreens.Length; i++)
+        var result = new List<Screen>(monitors.Count);
+        foreach (var hMonitor in monitors)
         {
-            result[i] = ToScreen(allScreens[i], isPrimary: allScreens[i].Primary);
+            var info = new MONITORINFOEXW();
+            info.monitorInfo.cbSize = (uint)sizeof(MONITORINFOEXW);
+            var pInfo = &info;
+            if (!PInvoke.GetMonitorInfo(hMonitor, (MONITORINFO*)pInfo))
+            {
+                continue;
+            }
+
+            var scaleFactor = GetSystemScaleFactor();
+            var dpiHr = PInvoke.GetDpiForMonitor(hMonitor, MONITOR_DPI_TYPE.MDT_EFFECTIVE_DPI, out var dpiX, out _);
+            if (dpiHr.Succeeded && dpiX > 0)
+            {
+                scaleFactor = dpiX / 96.0f;
+            }
+
+            // MONITORINFO（40 字节）之后紧跟 szDevice[32]。
+            var deviceName = Marshal.PtrToStringUni((IntPtr)((byte*)pInfo + 40)) ?? string.Empty;
+
+            var bounds = info.monitorInfo.rcMonitor;
+            var work = info.monitorInfo.rcWork;
+            result.Add(new Screen(
+                id: deviceName,
+                name: deviceName,
+                x: bounds.left,
+                y: bounds.top,
+                width: bounds.right - bounds.left,
+                height: bounds.bottom - bounds.top,
+                workAreaX: work.left,
+                workAreaY: work.top,
+                workAreaWidth: work.right - work.left,
+                workAreaHeight: work.bottom - work.top,
+                scaleFactor: scaleFactor,
+                isPrimary: (info.monitorInfo.dwFlags & 1u) != 0, // MONITORINFOF_PRIMARY
+                rotation: 0));
         }
 
-        return result;
+        return result.ToArray();
     }
 
     /// <inheritdoc />
@@ -362,8 +396,8 @@ public sealed class WindowsPlatformApp : IPlatformApp
         // 事件在任何情况下都能发出（托盘据此切换 light/dark 图标）。
         // 对应 Wails v3 application_windows.go 中 mainThreadWindow 的 WM_SETTINGCHANGE 处理。
         // 必须在消息循环前、于本 UI 线程创建。
-        _platformMessageWindow = new PlatformMessageWindow();
-        _platformMessageWindow.Create();
+        _trays.ListenForSystemChanges();
+        _singleInstance.Start(this);
 
         // 标准 Win32 消息循环：GetMessage 阻塞等待消息，TranslateMessage 转换键盘消息，
         // DispatchMessage 分发到窗口过程。GetMessage 返回 0 表示收到 WM_QUIT，退出循环。
@@ -396,8 +430,7 @@ public sealed class WindowsPlatformApp : IPlatformApp
         _systemEventWatcher = null;
 
         // 销毁平台层消息窗口。
-        _platformMessageWindow?.Dispose();
-        _platformMessageWindow = null;
+        _trays.Dispose();
 
         // 销毁应用菜单。
         _applicationMenu?.Destroy();
@@ -492,13 +525,11 @@ public sealed class WindowsPlatformApp : IPlatformApp
     /// <inheritdoc />
     public void ShowAboutDialog(string name, string description, byte[]? icon)
     {
-        // 使用 WinForms MessageBox 显示关于信息。
         var message = string.IsNullOrEmpty(description)
             ? $"{name} 版本 {_version}"
             : $"{name} 版本 {_version}\n\n{description}";
-        WinFormsMessageBox.Show(message, $"关于 {name}",
-            WinFormsMessageBoxButtons.OK,
-            WinFormsMessageBoxIcon.Information);
+        _ = PInvoke.MessageBox(default, message, $"关于 {name}",
+            MESSAGEBOX_STYLE.MB_OK | MESSAGEBOX_STYLE.MB_ICONINFORMATION);
     }
 
     /// <inheritdoc />
@@ -681,15 +712,15 @@ public sealed class WindowsPlatformApp : IPlatformApp
 
             // 回退：MessageBox 无法渲染自定义标签，按 Go messageBoxButtonFor 的标签/位置规则映射。
             var fallbackButtons = options.Buttons.Count >= 2
-                ? WinFormsMessageBoxButtons.YesNo
-                : WinFormsMessageBoxButtons.OK;
+                ? MESSAGEBOX_STYLE.MB_YESNO
+                : MESSAGEBOX_STYLE.MB_OK;
             // 对应 Go calculateMessageDialogFlags：第二个按钮为默认时使用 MB_DEFBUTTON2。
             var fallbackDefault = options.Buttons.Count >= 2 && options.Buttons[1].IsDefault
-                ? WinFormsMessageBoxDefaultButton.Button2
-                : WinFormsMessageBoxDefaultButton.Button1;
-            var fallbackResult = WinFormsMessageBox.Show(
-                options.Message, options.Title, fallbackButtons, WinFormsMessageBoxIcon.Question, fallbackDefault);
-            var fallbackId = DialogResultToMessageBoxId(fallbackResult);
+                ? MESSAGEBOX_STYLE.MB_DEFBUTTON2
+                : MESSAGEBOX_STYLE.MB_DEFBUTTON1;
+            var fallbackId = (int)PInvoke.MessageBox(
+                default, options.Message, options.Title,
+                fallbackButtons | fallbackDefault | MESSAGEBOX_STYLE.MB_ICONQUESTION);
             var fallbackIndex = Win32TaskDialog.ResolveMessageBoxButtonIndex(options.Buttons, fallbackId);
             if (fallbackIndex < 0 && fallbackId == 1)
             {
@@ -707,7 +738,7 @@ public sealed class WindowsPlatformApp : IPlatformApp
     }
 
     /// <summary>
-    /// 使用 WinForms MessageBox 显示消息对话框并返回按钮索引。
+    /// 使用 Win32 MessageBoxW 显示消息对话框并返回按钮索引。
     /// </summary>
     /// <param name="title">对话框标题。</param>
     /// <param name="message">消息内容。</param>
@@ -716,129 +747,281 @@ public sealed class WindowsPlatformApp : IPlatformApp
     /// <returns>被点击按钮的索引。</returns>
     private static int ShowMessageBox(string title, string message, DialogStyle style, string[] buttons)
     {
-        // 根据 DialogStyle 映射 MessageBoxIcon。
         var icon = style switch
         {
-            DialogStyle.Info => WinFormsMessageBoxIcon.Information,
-            DialogStyle.Warning => WinFormsMessageBoxIcon.Warning,
-            DialogStyle.Error => WinFormsMessageBoxIcon.Error,
-            DialogStyle.Question => WinFormsMessageBoxIcon.Question,
-            _ => WinFormsMessageBoxIcon.None
+            DialogStyle.Info => MESSAGEBOX_STYLE.MB_ICONINFORMATION,
+            DialogStyle.Warning => MESSAGEBOX_STYLE.MB_ICONWARNING,
+            DialogStyle.Error => MESSAGEBOX_STYLE.MB_ICONERROR,
+            DialogStyle.Question => MESSAGEBOX_STYLE.MB_ICONQUESTION,
+            _ => (MESSAGEBOX_STYLE)0
         };
 
-        // 根据按钮数量映射 MessageBoxButtons。
         var buttonFlags = buttons.Length switch
         {
-            0 or 1 => WinFormsMessageBoxButtons.OK,
-            2 => WinFormsMessageBoxButtons.OKCancel,
-            3 => WinFormsMessageBoxButtons.YesNoCancel,
-            _ => WinFormsMessageBoxButtons.OK
+            0 or 1 => MESSAGEBOX_STYLE.MB_OK,
+            2 => MESSAGEBOX_STYLE.MB_OKCANCEL,
+            3 => MESSAGEBOX_STYLE.MB_YESNOCANCEL,
+            _ => MESSAGEBOX_STYLE.MB_OK
         };
 
-        var result = WinFormsMessageBox.Show(message, title, buttonFlags, icon);
-
-        // 将 DialogResult 映射回按钮索引。
+        var result = (int)PInvoke.MessageBox(default, message, title, buttonFlags | icon);
         return MapDialogResultToIndex(result);
     }
 
     /// <summary>
-    /// 将 MessageBox 的 <see cref="DialogResult"/> 映射为按钮索引。
+    /// 将 Win32 MessageBox 标准返回 ID（IDOK/IDYES/IDCANCEL 等）映射为按钮索引。
     /// </summary>
-    /// <param name="result">MessageBox 返回值。</param>
+    /// <param name="result">MessageBoxW 返回值。</param>
     /// <returns>按钮索引。</returns>
-    private static int MapDialogResultToIndex(DialogResult result)
+    private static int MapDialogResultToIndex(int result)
     {
         return result switch
         {
-            DialogResult.OK or DialogResult.Yes => 0,
-            DialogResult.Cancel or DialogResult.No => 1,
-            DialogResult.Abort or DialogResult.Retry => 2,
-            DialogResult.Ignore => 3,
+            1 or 6 => 0,   // IDOK / IDYES
+            2 or 7 => 1,   // IDCANCEL / IDNO
+            3 or 4 => 2,   // IDABORT / IDRETRY
+            5 => 3,        // IDIGNORE
             _ => 0
         };
+    }
+
+    /// <inheritdoc />
+    public Task<string?> OpenFileDialog(OpenFileDialogOptions options) =>
+        OnDialogThread(owner => PickFiles(options, false, owner)?.FirstOrDefault());
+
+    /// <inheritdoc />
+    public Task<string?> SaveFileDialog(SaveFileDialogOptions options) =>
+        OnDialogThread(owner => PickSavePath(options, owner));
+
+    /// <inheritdoc />
+    public Task<string[]?> OpenMultipleFilesDialog(OpenFileDialogOptions options) =>
+        OnDialogThread(owner => PickFiles(options, true, owner));
+
+    private Task<T> OnDialogThread<T>(Func<nint, T> show)
+    {
+        T Pick() => show(GetMainThreadHwnd());
+        return Application.Get() is { } app && ReferenceEquals(app.PlatformApp, this)
+            ? app.InvokeOnMainThreadAsync(Pick)
+            : Task.FromResult(Pick());
+    }
+
+    // CLSID_FileOpenDialog / CLSID_FileSaveDialog（Shell COM 类，替代 WinForms OpenFileDialog/SaveFileDialog）。
+    private static readonly Guid ClsidFileOpenDialog = new("dc1c5a9c-e88a-4dde-a5a1-60f82a20aef7");
+    private static readonly Guid ClsidFileSaveDialog = new("c0b4e2f3-ba21-4773-8dba-335ec946eb8b");
+
+    private const int HResultCancelled = unchecked((int)0x800704C7); // HRESULT_FROM_WIN32(ERROR_CANCELLED)
+
+    /// <summary>在所属 STA 选择文件或目录，供原生与嵌入宿主复用，对应 Wails v3 dialogs_windows.go。</summary>
+    public static string[]? PickFiles(OpenFileDialogOptions options, bool multiple, nint owner = 0)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        var ownerHwnd = owner == 0 ? default : new HWND((IntPtr)owner);
+        if (options.AllowDirectories && options.AllowFiles)
+            return PickMixed(options, multiple, ownerHwnd);
+        return PickKind(options, multiple, ownerHwnd, options.AllowDirectories);
     }
 
     /// <summary>
-    /// 将 MessageBox 的 <see cref="DialogResult"/> 映射为标准 MessageBox 返回 ID，
-    /// 供 <see cref="Win32TaskDialog.ResolveMessageBoxButtonIndex"/> 按 Go 语义匹配按钮。
+    /// Windows 原生系统选择器中文件与文件夹互斥；通过两个原生选择器依次选择并汇总结果，
+    /// 避免使用 WinForms 自建窗口（保持宿主无 Windows Desktop 运行时依赖）。
     /// </summary>
-    /// <param name="result">MessageBox 返回值。</param>
-    /// <returns>MessageBox 标准返回 ID（IDOK=1、IDCANCEL=2、IDYES=6、IDNO=7 等）。</returns>
-    private static int DialogResultToMessageBoxId(DialogResult result)
+    private static string[]? PickMixed(OpenFileDialogOptions options, bool multiple, HWND owner)
     {
-        return result switch
+        var selected = new List<string>();
+        if (PickKind(options, multiple, owner, directories: false) is { Length: > 0 } files)
+            selected.AddRange(files);
+
+        if (selected.Count == 0 || multiple)
         {
-            DialogResult.OK => 1,
-            DialogResult.Cancel => 2,
-            DialogResult.Abort => 3,
-            DialogResult.Retry => 4,
-            DialogResult.Ignore => 5,
-            DialogResult.Yes => 6,
-            DialogResult.No => 7,
-            DialogResult.TryAgain => 10,
-            DialogResult.Continue => 11,
-            _ => 0
-        };
+            if (PickKind(options, multiple, owner, directories: true) is { Length: > 0 } folders)
+                selected.AddRange(folders);
+        }
+
+        var distinct = selected.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        if (distinct.Count == 0)
+            return null;
+        return multiple ? distinct.ToArray() : [distinct[0]];
     }
 
-    /// <inheritdoc />
-    public Task<string?> OpenFileDialog(OpenFileDialogOptions options)
+    private static unsafe string[]? PickKind(OpenFileDialogOptions options, bool multiple, HWND owner, bool directories)
     {
-        // 使用 WinForms OpenFileDialog 选择单个文件。
-        using var dialog = new WinFormsOpenFileDialog
+        Win32BitmapHelper.EnsureComInitialized();
+        var hr = PInvoke.CoCreateInstance(in ClsidFileOpenDialog, null, CLSCTX.CLSCTX_INPROC_SERVER, out IFileOpenDialog? dialog);
+        if (hr.Failed || dialog is null)
+            return null;
+
+        var flags = FILEOPENDIALOGOPTIONS.FOS_NOCHANGEDIR | FILEOPENDIALOGOPTIONS.FOS_FORCEFILESYSTEM;
+        if (directories)
+            flags |= FILEOPENDIALOGOPTIONS.FOS_PICKFOLDERS | FILEOPENDIALOGOPTIONS.FOS_PATHMUSTEXIST;
+        else
+            flags |= FILEOPENDIALOGOPTIONS.FOS_FILEMUSTEXIST | FILEOPENDIALOGOPTIONS.FOS_PATHMUSTEXIST;
+        if (multiple)
+            flags |= FILEOPENDIALOGOPTIONS.FOS_ALLOWMULTISELECT;
+        if (options.ShowHiddenFiles)
+            flags |= FILEOPENDIALOGOPTIONS.FOS_FORCESHOWHIDDEN;
+
+        dialog.SetOptions(flags);
+        if (!string.IsNullOrEmpty(options.Title))
+            dialog.SetTitle(options.Title);
+        TrySetInitialFolder(dialog, options.Directory);
+        SetDialogFileTypes(dialog, options.Filters);
+
+        try
         {
-            Multiselect = false,
-            Title = options.Title ?? string.Empty,
-            InitialDirectory = options.Directory ?? string.Empty,
-            Filter = BuildFilter(options.Filters)
-        };
+            dialog.Show(owner);
+        }
+        catch (COMException ex) when (ex.HResult == HResultCancelled)
+        {
+            return null;
+        }
 
-        var result = dialog.ShowDialog();
-        var path = result == DialogResult.OK && !string.IsNullOrEmpty(dialog.FileName)
-            ? dialog.FileName
-            : null;
+        var paths = new List<string>();
+        if (multiple)
+        {
+            dialog.GetResults(out var items);
+            if (items is not null)
+            {
+                items.GetCount(out var count);
+                for (uint i = 0; i < count; i++)
+                {
+                    items.GetItemAt(i, out var item);
+                    if (GetShellItemPath(item) is { Length: > 0 } path)
+                        paths.Add(path);
+                }
+            }
+        }
+        else
+        {
+            dialog.GetResult(out var item);
+            if (GetShellItemPath(item) is { Length: > 0 } path)
+                paths.Add(path);
+        }
 
-        return Task.FromResult(path);
+        return paths.Count > 0 ? paths.ToArray() : null;
     }
 
-    /// <inheritdoc />
-    public Task<string?> SaveFileDialog(SaveFileDialogOptions options)
+    /// <summary>在所属 STA 选择保存路径，对应 Wails v3 dialogs_windows.go。</summary>
+    public static string? PickSavePath(SaveFileDialogOptions options, nint owner = 0)
     {
-        // 使用 WinForms SaveFileDialog 选择保存路径。
-        using var dialog = new WinFormsSaveFileDialog
+        ArgumentNullException.ThrowIfNull(options);
+        Win32BitmapHelper.EnsureComInitialized();
+        var hr = PInvoke.CoCreateInstance(in ClsidFileSaveDialog, null, CLSCTX.CLSCTX_INPROC_SERVER, out IFileSaveDialog? dialog);
+        if (hr.Failed || dialog is null)
+            return null;
+
+        var flags = FILEOPENDIALOGOPTIONS.FOS_OVERWRITEPROMPT | FILEOPENDIALOGOPTIONS.FOS_NOCHANGEDIR
+            | FILEOPENDIALOGOPTIONS.FOS_FORCEFILESYSTEM;
+        if (!options.CreateDirectories)
+            flags |= FILEOPENDIALOGOPTIONS.FOS_PATHMUSTEXIST;
+        if (options.ShowHiddenFiles)
+            flags |= FILEOPENDIALOGOPTIONS.FOS_FORCESHOWHIDDEN;
+
+        dialog.SetOptions(flags);
+        if (!string.IsNullOrEmpty(options.Title))
+            dialog.SetTitle(options.Title);
+        TrySetInitialFolder(dialog, options.Directory);
+        SetDialogFileTypes(dialog, options.Filters);
+        if (!string.IsNullOrEmpty(options.Filename))
+            dialog.SetFileName(options.Filename);
+
+        var ownerHwnd = owner == 0 ? default : new HWND((IntPtr)owner);
+        try
         {
-            Title = options.Title ?? string.Empty,
-            InitialDirectory = options.Directory ?? string.Empty,
-            FileName = options.Filename ?? string.Empty,
-            Filter = BuildFilter(options.Filters)
-        };
+            dialog.Show(ownerHwnd);
+        }
+        catch (COMException ex) when (ex.HResult == HResultCancelled)
+        {
+            return null;
+        }
 
-        var result = dialog.ShowDialog();
-        var path = result == DialogResult.OK && !string.IsNullOrEmpty(dialog.FileName)
-            ? dialog.FileName
-            : null;
+        dialog.GetResult(out var result);
+        if (GetShellItemPath(result) is not { Length: > 0 } fileName)
+            return null;
 
-        return Task.FromResult(path);
+        var directory = Path.GetDirectoryName(fileName);
+        if (!string.IsNullOrEmpty(directory) && !Directory.Exists(directory))
+        {
+            if (!options.CreateDirectories || PInvoke.MessageBox(
+                ownerHwnd, $"创建目录 {directory}？", options.Title ?? "保存文件",
+                MESSAGEBOX_STYLE.MB_YESNO | MESSAGEBOX_STYLE.MB_ICONQUESTION | MESSAGEBOX_STYLE.MB_DEFBUTTON2)
+                != MESSAGEBOX_RESULT.IDYES)
+                return null;
+            Directory.CreateDirectory(directory);
+        }
+
+        return fileName;
     }
 
-    /// <inheritdoc />
-    public Task<string[]?> OpenMultipleFilesDialog(OpenFileDialogOptions options)
+    private static unsafe void TrySetInitialFolder(IFileDialog dialog, string? directory)
     {
-        // 使用 WinForms OpenFileDialog 选择多个文件。
-        using var dialog = new WinFormsOpenFileDialog
+        if (string.IsNullOrWhiteSpace(directory))
+            return;
+
+        try
         {
-            Multiselect = true,
-            Title = options.Title ?? string.Empty,
-            InitialDirectory = options.Directory ?? string.Empty,
-            Filter = BuildFilter(options.Filters)
-        };
+            var hr = PInvoke.SHCreateItemFromParsingName(directory, null, out IShellItem? item);
+            if (hr.Succeeded && item is not null)
+                dialog.SetFolder(item);
+        }
+        catch (COMException)
+        {
+            // 初始目录不存在或不可访问时忽略，保留系统默认目录。
+        }
+    }
 
-        var result = dialog.ShowDialog();
-        string[]? files = result == DialogResult.OK && dialog.FileNames.Length > 0
-            ? dialog.FileNames
-            : null;
+    private static unsafe string? GetShellItemPath(IShellItem? item)
+    {
+        if (item is null)
+            return null;
 
-        return Task.FromResult(files);
+        try
+        {
+            item.GetDisplayName(SIGDN.SIGDN_FILESYSPATH, out PWSTR pszName);
+            try
+            {
+                return pszName.ToString();
+            }
+            finally
+            {
+                Marshal.FreeCoTaskMem((IntPtr)(char*)pszName);
+            }
+        }
+        catch (COMException)
+        {
+            return null;
+        }
+    }
+
+    private static unsafe void SetDialogFileTypes(IFileDialog dialog, string[]? filters)
+    {
+        var pairs = BuildFileTypePairs(filters);
+        var blockSize = pairs.Count * sizeof(void*) * 2;
+        var block = Marshal.AllocCoTaskMem(blockSize);
+        var strings = new List<IntPtr>(pairs.Count * 2);
+        try
+        {
+            for (var i = 0; i < pairs.Count; i++)
+            {
+                var namePtr = Marshal.StringToCoTaskMemUni(pairs[i].Name);
+                var specPtr = Marshal.StringToCoTaskMemUni(pairs[i].Spec);
+                strings.Add(namePtr);
+                strings.Add(specPtr);
+                var entrySize = (int)(sizeof(void*) * 2);
+                Marshal.WriteIntPtr(block, i * entrySize, namePtr);
+                Marshal.WriteIntPtr(block, (i * entrySize) + (int)sizeof(void*), specPtr);
+            }
+
+            dialog.SetFileTypes((uint)pairs.Count, (COMDLG_FILTERSPEC*)block.ToPointer());
+        }
+        finally
+        {
+            foreach (var ptr in strings)
+            {
+                Marshal.FreeCoTaskMem(ptr);
+            }
+
+            Marshal.FreeCoTaskMem(block);
+        }
     }
 
     /// <summary>
@@ -847,115 +1030,10 @@ public sealed class WindowsPlatformApp : IPlatformApp
     /// </summary>
     /// <param name="uniqueId">用于标识应用的唯一 ID。</param>
     /// <returns>成功获取锁（首实例）返回 true，否则返回 false。</returns>
-    public bool AcquireSingleInstanceLock(string uniqueId)
-    {
-        if (string.IsNullOrEmpty(uniqueId))
-        {
-            return true;
-        }
+    public bool AcquireSingleInstanceLock(string uniqueId) => _singleInstance.Acquire(uniqueId);
 
-        try
-        {
-            var mutexName = "Global\\" + uniqueId;
-            var mutex = PInvoke.CreateMutex(null, false, mutexName);
-            var lastError = Marshal.GetLastWin32Error();
-            if (lastError == ErrorAlreadyExists)
-            {
-                // 互斥体已存在：已有实例运行，释放当前句柄并返回 false。
-                mutex?.Dispose();
-                return false;
-            }
-
-            _singleInstanceMutex = mutex;
-            return true;
-        }
-        catch
-        {
-            // 互斥体创建失败时视作首实例（保守策略）。
-            return true;
-        }
-    }
-
-    /// <summary>
-    /// 通知已运行的前一个实例：有新实例尝试启动。
-    /// 对应 Wails v3 Go 版本 application_single_instance.go 中的 notifySingleInstance 函数。
-    /// 将命令行参数序列化为 JSON 写入临时文件，再通过 PostMessage 通知已运行实例，
-    /// 已运行实例的 WndProc 收到 WM_APP+1 后读取该文件并分发事件。
-    /// </summary>
-    /// <param name="args">新实例启动时传入的命令行参数。</param>
-    public void NotifySingleInstance(string[] args)
-    {
-        try
-        {
-            // 将命令行参数序列化为 JSON 写入临时文件，供已运行实例读取。
-            var argsFile = GetSingleInstanceArgsFilePath();
-            var json = System.Text.Json.JsonSerializer.Serialize(args);
-            File.WriteAllText(argsFile, json);
-
-            // 广播单实例通知消息到所有顶层窗口，已运行实例的 WndProc 将读取临时文件。
-            PInvoke.PostMessage(default, WmAppSingleInstance, default, default);
-        }
-        catch
-        {
-            // 通知失败时忽略
-        }
-    }
-
-    /// <summary>
-    /// 获取单实例通知参数临时文件路径。
-    /// 文件名基于应用名称，确保新旧实例使用相同路径。
-    /// </summary>
-    /// <returns>临时文件路径。</returns>
-    private string GetSingleInstanceArgsFilePath()
-    {
-        return Path.Combine(Path.GetTempPath(), $"wailsnet_{_name}_single_instance_args.json");
-    }
-
-    /// <summary>
-    /// 处理单实例通知：读取临时文件中的命令行参数并分发到应用事件系统。
-    /// 由 WndProc 在收到 WM_APP+1（WmAppSingleInstance）时调用。
-    /// 对应 Wails v3 Go 版本中已运行实例收到通知后读取 args 并触发事件的逻辑。
-    /// </summary>
-    internal static void HandleSingleInstanceNotification()
-    {
-        var app = s_current;
-        if (app is null)
-        {
-            return;
-        }
-
-        try
-        {
-            var argsFile = app.GetSingleInstanceArgsFilePath();
-            if (!File.Exists(argsFile))
-            {
-                return;
-            }
-
-            var json = File.ReadAllText(argsFile);
-            var args = System.Text.Json.JsonSerializer.Deserialize<string[]>(json);
-            if (args is not null)
-            {
-                // 通过 Application 集中入口分发 SecondInstanceLaunched 事件并触发用户回调。
-                // 对应主题 D：替换魔法字符串为 KnownEvents.SecondInstanceLaunched 常量。
-                Application.Get()?.RaiseSecondInstanceLaunched(args);
-            }
-
-            // 读取完成后删除临时文件。
-            try
-            {
-                File.Delete(argsFile);
-            }
-            catch
-            {
-                // 临时文件删除失败时忽略
-            }
-        }
-        catch
-        {
-            // 读取或解析失败时忽略
-        }
-    }
+    /// <inheritdoc />
+    public void NotifySingleInstance(string[] args) => _singleInstance.Notify(args);
 
     /// <summary>
     /// 排空主线程待执行 Action 队列。由 WndProc 在收到 WM_APP+2 时调用。
@@ -1053,7 +1131,7 @@ public sealed class WindowsPlatformApp : IPlatformApp
     }
 
     /// <summary>
-    /// 将图标字节数据加载为 HICON。写入临时 .ico 文件后通过 LoadImage 加载。
+    /// 将 PNG 或 ICO 加载为调用方拥有的 HICON。
     /// </summary>
     /// <param name="iconBytes">图标字节数据。</param>
     /// <returns>HICON 句柄，加载失败返回 NULL。</returns>
@@ -1062,6 +1140,14 @@ public sealed class WindowsPlatformApp : IPlatformApp
         var tempPath = Path.Combine(Path.GetTempPath(), $"wailsnet_icon_{Guid.NewGuid():N}.ico");
         try
         {
+            if (iconBytes.AsSpan().StartsWith((ReadOnlySpan<byte>)[137, 80, 78, 71, 13, 10, 26, 10]))
+            {
+                var wicIcon = Win32BitmapHelper.CreateHIconFromImageBytes(iconBytes);
+                if (!wicIcon.IsNull)
+                {
+                    return wicIcon;
+                }
+            }
             File.WriteAllBytes(tempPath, iconBytes);
             var handle = PInvoke.LoadImage(
                 default,
@@ -1146,18 +1232,18 @@ public sealed class WindowsPlatformApp : IPlatformApp
     }
 
     /// <summary>
-    /// 将 Wails 文件过滤器数组转换为 WinForms Filter 字符串。
+    /// 将 Wails 文件过滤器数组转换为 COMDLG_FILTERSPEC（描述 + 分号分隔扩展名模式）列表。
     /// </summary>
-    /// <param name="filters">过滤器数组，每项格式为 "描述|扩展名" 或直接为扩展名如 "*.txt"。</param>
-    /// <returns>WinForms Filter 字符串，例如 "文本文件|*.txt|所有文件|*.*"。</returns>
-    private static string BuildFilter(string[]? filters)
+    /// <param name="filters">过滤器数组，每项格式为 "描述|*.txt" 或直接为扩展名如 "*.txt"。</param>
+    /// <returns>供 IFileDialog.SetFileTypes 使用的过滤器名称与模式对。</returns>
+    private static List<(string Name, string Spec)> BuildFileTypePairs(string[]? filters)
     {
         if (filters is null || filters.Length == 0)
         {
-            return "所有文件|*.*";
+            return [("所有文件", "*.*")];
         }
 
-        var parts = new List<string>(filters.Length);
+        var parts = new List<(string Name, string Spec)>(filters.Length);
         foreach (var filter in filters)
         {
             if (string.IsNullOrEmpty(filter))
@@ -1165,50 +1251,19 @@ public sealed class WindowsPlatformApp : IPlatformApp
                 continue;
             }
 
-            // 若过滤器已包含 "|" 则直接使用，否则按扩展名生成描述。
             if (filter.Contains('|'))
             {
-                parts.Add(filter);
+                var segments = filter.Split('|');
+                var spec = string.Join(';', segments.Skip(1).Where(static s => !string.IsNullOrWhiteSpace(s)));
+                parts.Add((segments[0], spec.Length > 0 ? spec : segments[0]));
             }
             else
             {
-                parts.Add($"{filter}|{filter}");
+                parts.Add((filter, filter));
             }
         }
 
-        return parts.Count == 0 ? "所有文件|*.*" : string.Join("|", parts);
-    }
-
-    /// <summary>
-    /// 将 WinForms Screen 转换为 Wails.Net Screen。
-    /// </summary>
-    /// <param name="screen">WinForms Screen 实例。</param>
-    /// <param name="isPrimary">是否为主屏幕。</param>
-    /// <returns>Wails.Net Screen 实例。</returns>
-    private static Screen ToScreen(WinFormsScreen screen, bool isPrimary)
-    {
-        var bounds = screen.Bounds;
-        var workArea = screen.WorkingArea;
-
-        // 使用 GetDpiForSystem 计算缩放比例，失败时回退 1.0。
-        var scaleFactor = GetSystemScaleFactor();
-
-        // Windows 使用 DeviceName 作为屏幕唯一标识符，对应 Wails v3 Screen.ID。
-        // WinForms Screen 未直接暴露旋转角度，此处保持 0。
-        return new Screen(
-            id: screen.DeviceName,
-            name: screen.DeviceName,
-            x: bounds.X,
-            y: bounds.Y,
-            width: bounds.Width,
-            height: bounds.Height,
-            workAreaX: workArea.X,
-            workAreaY: workArea.Y,
-            workAreaWidth: workArea.Width,
-            workAreaHeight: workArea.Height,
-            scaleFactor: scaleFactor,
-            isPrimary: isPrimary,
-            rotation: 0);
+        return parts.Count == 0 ? [("所有文件", "*.*")] : parts;
     }
 
     /// <summary>

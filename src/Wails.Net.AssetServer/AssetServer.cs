@@ -1144,9 +1144,9 @@ public class AssetServer
     /// <param name="rangeHeader">Range 头部值。</param>
     /// <param name="totalLength">资源总长度。</param>
     /// <returns>包含起始和结束位置的元组；若无效则返回 null。</returns>
-    private static (long start, long end)? ParseRangeHeader(string rangeHeader, long totalLength)
+    public static (long start, long end)? ParseRangeHeader(string rangeHeader, long totalLength)
     {
-        if (string.IsNullOrEmpty(rangeHeader) || !rangeHeader.StartsWith("bytes=", StringComparison.OrdinalIgnoreCase))
+        if (totalLength <= 0 || string.IsNullOrEmpty(rangeHeader) || !rangeHeader.StartsWith("bytes=", StringComparison.OrdinalIgnoreCase))
         {
             return null;
         }

@@ -75,6 +75,7 @@ public partial class Application
     /// </summary>
     private Wails.Net.AssetServer.AssetServer? _assetServer;
     private Wails.Net.AssetServer.Routes.AssetRoutes? _assetRoutes;
+    internal Webview.ScopedAssetRoutes? ScopedAssets { get; set; }
 
     internal void ConfigureAssetRoutes(Wails.Net.AssetServer.Routes.AssetRoutes routes)
     {
@@ -494,7 +495,7 @@ public partial class Application
             // （窗口已销毁、跨线程调用被平台拒绝等）只记录 Debug 日志，无日志器时会完全静默。
             NativeIpcTransport = new NativeIpcTransport(
                 _messageProcessor,
-                _serviceProvider?.GetService<ILogger<NativeIpcTransport>>());
+                _serviceProvider?.GetService<ILogger<NativeIpcTransport>>()) { OnReady = MarkIpcReady };
             Events.AddWailsEventListener(NativeIpcTransport);
         }
     }
@@ -510,6 +511,9 @@ public partial class Application
     /// <param name="windowId">发送消息的窗口 ID，用于窗口操作消息的分发。可为 null。</param>
     /// <returns>响应消息，若无需响应则返回 null。</returns>
     public async Task<ResponseMessage?> HandleMessageFromFrontend(string message, uint? windowId = null)
+        => await HandleWindowMessageAsync(message, windowId, null).ConfigureAwait(false);
+
+    internal async Task<ResponseMessage?> HandleWindowMessageAsync(string message, uint? windowId, string? observedOrigin)
     {
         _messageProcessor ??= new MessageProcessor(Bindings, Events, id => GetWindow(id), _commandDispatcher, _serviceProvider, InvocationGateway,
             _serviceProvider?.GetService<ILogger<MessageProcessor>>());
@@ -522,10 +526,11 @@ public partial class Application
             return null;
         }
 
-        // 若调用方提供了窗口 ID 且消息中未显式指定，则注入窗口 ID
-        if (windowId is not null && parsed.WindowId is null)
+        // scheme POST 和原生消息一样，始终以宿主观测的身份覆盖网页自报的身份。
+        if (windowId is not null)
         {
             parsed.WindowId = windowId;
+            parsed.Origin = observedOrigin;
         }
 
         try

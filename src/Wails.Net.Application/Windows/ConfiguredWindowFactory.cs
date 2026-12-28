@@ -62,6 +62,8 @@ internal sealed class ConfiguredWindowFactory
                     Title = cfg.Title ?? "Wails.Net",
                     Width = cfg.Width,
                     Height = cfg.Height,
+                    MinWidth = cfg.MinWidth,
+                    MinHeight = cfg.MinHeight,
                     Resizable = cfg.Resizable,
                     Centered = cfg.Centered,
                     Fullscreen = cfg.Fullscreen,

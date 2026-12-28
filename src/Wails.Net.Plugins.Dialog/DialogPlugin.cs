@@ -108,6 +108,17 @@ public class DialogPlugin : IPlugin
             return await dialog.ShowMessageDialog(options);
         }), CommandSecurity.Require("dialog:allow-open"));
 
+        context.Commands.MapCommandAsync("dialog.pick",
+            (Func<ICommandContext, OpenFileDialogOptions, Task<string[]?>>)(async (ctx, options) =>
+        {
+            ArgumentNullException.ThrowIfNull(options);
+            var dialog = GetDialogManager(ctx);
+            if (dialog is null) return null;
+            if (options.CanChooseMultiple) return await dialog.OpenMultipleFilesDialog(options);
+            var path = await dialog.OpenFileDialog(options);
+            return path is null ? null : [path];
+        }), CommandSecurity.Require("dialog:allow-open"));
+
         // 打开文件对话框
         context.Commands.MapCommandAsync("dialog.openFile",
             (Func<ICommandContext, string?, string?, string[]?, Task<string?>>)(async (ctx, title, directory, filters) =>

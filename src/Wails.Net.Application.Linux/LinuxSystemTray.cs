@@ -129,6 +129,9 @@ public sealed class LinuxSystemTray : ISystemTrayImpl, IDisposable
     /// </summary>
     private bool _dbusRegistered;
 
+    // StatusNotifierWatcher 不提供可见性回读，记录宿主最后一次显示请求。
+    internal bool IsVisible { get; private set; }
+
     /// <summary>
     /// 托盘图标的临时 D-Bus 唯一名（用于注册到 StatusNotifierWatcher）。
     /// </summary>
@@ -311,6 +314,7 @@ public sealed class LinuxSystemTray : ISystemTrayImpl, IDisposable
             return;
         }
 
+        IsVisible = true;
         // D-Bus 注册成功时托盘图标由桌面环境管理，无需显示回退窗口；
         // 仅在 D-Bus 注册失败时显示隐藏窗口作为回退。
         if (_dbusRegistered)
@@ -325,12 +329,14 @@ public sealed class LinuxSystemTray : ISystemTrayImpl, IDisposable
     /// <inheritdoc />
     public void Hide()
     {
+        IsVisible = false;
         _trayWindow?.SetVisible(false);
     }
 
     /// <inheritdoc />
     public void Destroy()
     {
+        IsVisible = false;
         // 注销 D-Bus StatusNotifierItem 接口。
         if (_dbusConnection is not null && _dbusRegistrationId > 0)
         {

@@ -157,6 +157,7 @@ public class WindowManager : IWindowManager, IPlatformWindowAccessor
                 var ipc = _application?.NativeIpcTransport ?? throw new InvalidOperationException("原生 IPC 尚未就绪。");
                 ipc.RegisterEndpoint(id, endpoint);
             }
+            _application?.RegisterWindowReadiness(id, false, endpoint is null);
             return id;
         }
         catch
@@ -246,6 +247,8 @@ public class WindowManager : IWindowManager, IPlatformWindowAccessor
         }
 
         // P1-3-4：触发窗口创建事件，让外部组件可以订阅新窗口的控制台消息等
+        _application?.RegisterWindowReadiness(id, impl is not null &&
+            (_platformApp?.SupportsNativeMessageChannel != true || _application.NativeIpcTransport is null));
         WindowCreated?.Invoke(window);
 
         _logger?.LogDebug(
@@ -355,6 +358,7 @@ public class WindowManager : IWindowManager, IPlatformWindowAccessor
         // RH-WIN-02：原生 IPC 注销同样收敛到此，替代平台窗口 Close() 内的
         // Application.Get()?.NativeIpcTransport?.UnregisterWindow 静态调用。
         _application?.NativeIpcTransport?.UnregisterWindow(id);
+        _application?.ReleaseWindowReadiness(id);
 
         // RH-WIN-02：通知平台清理自持的窗口缓存，避免对已销毁窗口继续执行原生操作。
         try

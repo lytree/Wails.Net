@@ -11,6 +11,16 @@ import { call } from "@wailsnet/runtime";
  * 提供消息对话框与文件选择 / 保存 / 多选对话框能力。
  */
 export const dialog = {
+  /** 选择路径，取消返回 null。Windows 可同时启用文件和文件夹。 */
+  pick: (options: {
+    title?: string;
+    directory?: string;
+    filters?: string[];
+    allowFiles?: boolean;
+    allowDirectories?: boolean;
+    canChooseMultiple?: boolean;
+    showHiddenFiles?: boolean;
+  }) => call<string[] | null>("dialog.pick", [options]),
   /** 显示信息提示对话框，返回点击按钮的索引（第一个按钮索引为 0）。 */
   message: (title: string, message: string) =>
     call<number>("dialog.message", [title, message]),

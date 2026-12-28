@@ -26,7 +26,8 @@ public sealed class FrontendRuntimeCoordinator
     /// <param name="transport">传输层实例；Server 模式下用于注入 URL 与 handshake token。</param>
     /// <param name="isDebug">是否调试模式。</param>
     /// <returns>可直接注入页面的 JS 片段。</returns>
-    public string GenerateRuntimeJs(IPlatformApp? platformApp, ITransport? transport, bool isDebug)
+    /// <param name="schemeOnly">原生消息通道被关闭时让网页使用平台拦截请求。</param>
+    public string GenerateRuntimeJs(IPlatformApp? platformApp, ITransport? transport, bool isDebug, bool schemeOnly = false)
     {
         var platform = platformApp switch
         {
@@ -90,6 +91,7 @@ public sealed class FrontendRuntimeCoordinator
             platform: {{platformJson}},
             isDebug: {{isDebugJson}},
             isServerMode: {{isServerModeJson}},
+            schemeOnly: {{(schemeOnly ? "true" : "false")}},
             webSocketUrl: {{webSocketUrlJson}},
             assetServerUrl: {{assetServerUrlJson}},
             ipcToken: {{ipcTokenJson}}

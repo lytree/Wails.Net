@@ -31,6 +31,12 @@ public sealed class WindowConfig
     /// <summary>窗口高度（像素），默认 720。</summary>
     public int Height { get; set; } = 720;
 
+    /// <summary>窗口最小宽度，0 表示不限制。</summary>
+    public int MinWidth { get; set; }
+
+    /// <summary>窗口最小高度，0 表示不限制。</summary>
+    public int MinHeight { get; set; }
+
     /// <summary>是否可调整大小，默认 true。</summary>
     public bool Resizable { get; set; } = true;
 

@@ -69,7 +69,8 @@ public sealed class PluginPermissionManifestGenerator : IIncrementalGenerator
         string PluginName,
         string ContainingNamespace,
         IReadOnlyList<PermissionSetInfo> PermissionSets,
-        IReadOnlyList<string> Permissions);
+        IReadOnlyList<string> Permissions,
+        IReadOnlyList<string> Commands);
 
     private sealed record PermissionSetInfo(
         string Identifier,
@@ -102,12 +103,27 @@ public sealed class PluginPermissionManifestGenerator : IIncrementalGenerator
 
         var permissionSets = new List<PermissionSetInfo>();
         var permissions = new HashSet<string>(StringComparer.Ordinal);
+        var commands = new HashSet<string>(StringComparer.Ordinal);
 
         foreach (var member in classDecl.Members)
         {
             if (member is not MethodDeclarationSyntax methodDecl)
             {
                 continue;
+            }
+
+            // 部分插件将命令按功能拆到私有注册方法，权限声明仍从 Configure 上下文收集。
+            foreach (var call in methodDecl.DescendantNodes().OfType<InvocationExpressionSyntax>())
+            {
+                if (call.Expression is not MemberAccessExpressionSyntax memberAccess ||
+                    memberAccess.Name.Identifier.ValueText is not ("MapCommand" or "MapCommandAsync") ||
+                    ctx.SemanticModel.GetSymbolInfo(call, ct).Symbol is not IMethodSymbol method ||
+                    method.ContainingType.ToDisplayString() != "Wails.Net.Application.Commands.MapCommandExtensions")
+                    continue;
+                var index = method.ReducedFrom == null ? 1 : 0;
+                if (call.ArgumentList.Arguments.Count > index &&
+                    TryStringLiteralArg(ctx.SemanticModel, call.ArgumentList.Arguments[index].Expression, ct) is { } command)
+                    commands.Add(command);
             }
 
             if (methodDecl.ParameterList.Parameters.Count != 1)
@@ -133,7 +149,8 @@ public sealed class PluginPermissionManifestGenerator : IIncrementalGenerator
             PluginName: pluginName,
             ContainingNamespace: classSymbol.ContainingNamespace.ToDisplayString(),
             PermissionSets: permissionSets,
-            Permissions: permissions.ToArray());
+            Permissions: permissions.ToArray(),
+            Commands: commands.ToArray());
     }
 
     private static bool ImplementsInterface(INamedTypeSymbol type, string interfaceFullName)
@@ -329,7 +346,8 @@ public sealed class PluginPermissionManifestGenerator : IIncrementalGenerator
                 grouped[manifest.PluginName] = existing with
                 {
                     PermissionSets = mergedSets,
-                    Permissions = mergedPerms.ToArray()
+                    Permissions = mergedPerms.ToArray(),
+                    Commands = existing.Commands.Concat(manifest.Commands).Distinct(StringComparer.Ordinal).ToArray()
                 };
             }
             else
@@ -392,6 +410,14 @@ public sealed class PluginPermissionManifestGenerator : IIncrementalGenerator
         sb.Append('{');
         AppendJsonField(sb, "plugin", false);
         AppendJsonString(sb, manifest.PluginName);
+        sb.Append(",\"commands\":[");
+        var commandIndex = 0;
+        foreach (var command in manifest.Commands.OrderBy(x => x, StringComparer.Ordinal))
+        {
+            if (commandIndex++ > 0) sb.Append(',');
+            AppendJsonString(sb, command);
+        }
+        sb.Append(']');
         sb.Append(',');
         AppendJsonField(sb, "permissionSets", false);
         sb.Append('[');

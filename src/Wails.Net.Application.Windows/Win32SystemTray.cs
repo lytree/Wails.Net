@@ -350,8 +350,7 @@ public sealed class Win32SystemTray : ISystemTrayImpl, IDisposable
         // 应用可能在本实例构造后才就绪，此处兜底补订阅（幂等，已订阅时为 no-op）。
         SubscribeThemeChanged();
 
-        _visible = true;
-        AddTrayIcon();
+        _visible = AddTrayIcon();
     }
 
     /// <inheritdoc />
@@ -375,6 +374,7 @@ public sealed class Win32SystemTray : ISystemTrayImpl, IDisposable
         }
 
         _disposed = true;
+        _visible = false;
 
         // 先取消尚未触发的 Explorer 重启重建，避免销毁后再次 NIM_ADD。
         _rebuildScheduler?.Dispose();
@@ -470,10 +470,10 @@ public sealed class Win32SystemTray : ISystemTrayImpl, IDisposable
     /// <summary>
     /// 添加托盘图标到任务栏通知区域。
     /// </summary>
-    private void AddTrayIcon()
+    private bool AddTrayIcon()
     {
         var data = CreateNotifyIconData();
-        Shell_NotifyIconW(NimAdd, ref data);
+        return data.hIcon != IntPtr.Zero && Shell_NotifyIconW(NimAdd, ref data);
     }
 
     /// <summary>

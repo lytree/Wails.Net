@@ -185,7 +185,7 @@ EOF
 
 # 测试项目：Windows 消费者场景。
 # net10.0-windows10.0.19041.0 TFM，SDK 的 build/Wails.Net.Sdk.props 会自动启用
-# UseWindowsForms（无需手动设置）。临时目录在仓库外，不受仓库 CPM/Directory.Build.props 管控。
+# 框架通过 CsWin32 直接调用 Win32 API，无需 WinForms。临时目录在仓库外，不受仓库 CPM/Directory.Build.props 管控。
 cat > "$TMP_UNIX/SdkConsumer/SdkConsumer.csproj" <<EOF
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>

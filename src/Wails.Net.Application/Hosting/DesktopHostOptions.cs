@@ -61,6 +61,19 @@ public class DesktopHostOptions
         /// <summary>显式发布的文件别名与本地路径。相对路径以应用目录为基准，默认不发布任何文件。</summary>
         public Dictionary<string, string> PublishedFiles { get; set; } = new(StringComparer.Ordinal);
 
+        /// <summary>受权限保护的本地文件别名。仅由认证窗口的 WebView 请求管线读取，不发布至 HTTP。</summary>
+        public Dictionary<string, ScopedFile> ScopedFiles { get; set; } = new(StringComparer.Ordinal);
+
+        /// <summary>受限资源映射，对应 Wails v3 assetserver.go 的本地文件路由扩展。</summary>
+        public sealed class ScopedFile
+        {
+            /// <summary>宿主指定的文件路径，相对路径以应用目录为基准。</summary>
+            public string Path { get; set; } = string.Empty;
+
+            /// <summary>应在能力文件中授予目标窗口的 asset:allow-read-* 权限。</summary>
+            public string Permission { get; set; } = string.Empty;
+        }
+
         /// <summary>
         /// 静态资源根路径。设置为有效路径后，应用将自动创建 FileAssetServer
         /// 并通过 http://wails.localhost/ 提供资源服务。

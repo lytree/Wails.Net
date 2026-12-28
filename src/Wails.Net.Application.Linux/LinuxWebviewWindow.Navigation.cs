@@ -107,6 +107,7 @@ public sealed partial class LinuxWebviewWindow
                 WindowId = _id,
                 WindowName = _options.Name,
                 Origin = requestOrigin,
+                DocumentUrl = GetCurrentWindowUrl(),
                 Headers = headers
             };
             var response = await pipeline.HandleAsync(webviewRequest, CancellationToken.None).ConfigureAwait(true);
@@ -160,13 +161,21 @@ public sealed partial class LinuxWebviewWindow
     /// <param name="contentType">MIME 类型。</param>
     /// <param name="statusCode">HTTP 状态码。</param>
     /// <param name="reasonPhrase">状态描述。</param>
-    private static void FinishResponse(URISchemeRequest request, byte[] content, string contentType, uint statusCode, string reasonPhrase)
+    /// <param name="headers">管线提供的缓存策略和其他响应头。</param>
+    private static void FinishResponse(URISchemeRequest request, byte[] content, string contentType, uint statusCode,
+        string reasonPhrase, IReadOnlyDictionary<string, string>? headers)
     {
         var bytes = GLib.Bytes.New(content);
         var stream = MemoryInputStream.NewFromBytes(bytes);
         var response = URISchemeResponse.New(stream, content.Length);
         response.SetContentType(contentType);
         response.SetStatus(statusCode, reasonPhrase);
+        if (headers is not null)
+        {
+            var values = Soup.MessageHeaders.New(Soup.MessageHeadersType.Response);
+            foreach (var (key, value) in headers) values.Append(key, value);
+            response.SetHttpHeaders(values);
+        }
         request.FinishWithResponse(response);
     }
 
@@ -192,29 +201,7 @@ public sealed partial class LinuxWebviewWindow
     /// R2-4：创建或获取当前窗口的 <see cref="WebviewRequestPipeline"/>，懒加载并缓存。
     /// </summary>
     private WebviewRequestPipeline GetOrCreatePipeline()
-    {
-        if (_pipeline is not null)
-        {
-            return _pipeline;
-        }
-        var app = WailsApplication.Get();
-        var assetServer = app?.AssetServer;
-        _pipeline = new WebviewRequestPipeline(
-            ipcHandler: async (body, windowId, _, _) =>
-            {
-                if (app is null) return null;
-                var msg = await app.HandleMessageFromFrontend(body, windowId).ConfigureAwait(false);
-                return (object?)msg;
-            },
-            assetHandler: async (path, windowName, _) =>
-            {
-                if (assetServer is null) return null;
-                var bytes = await assetServer.ServeAsync(path, windowName).ConfigureAwait(false);
-                return (byte[]?)bytes;
-            },
-            mimeTypeResolver: path => assetServer?.GetMimeType(path) ?? "application/octet-stream");
-        return _pipeline;
-    }
+        => _pipeline ??= WebviewRequestPipeline.ForApplication(WailsApplication.Get());
 
     /// <summary>
     /// R2-4：读取 Linux URI scheme 请求体（POST）为原始字节。
@@ -248,7 +235,7 @@ public sealed partial class LinuxWebviewWindow
     /// </summary>
     private void FinishWithResponse(URISchemeRequest request, WebviewResponse response)
     {
-        FinishResponse(request, response.Body, response.ContentType, (uint)response.StatusCode, response.StatusText);
+        FinishResponse(request, response.Body, response.ContentType, (uint)response.StatusCode, response.StatusText, response.Headers);
     }
 
     /// <inheritdoc />

@@ -71,6 +71,8 @@ export interface WailsRuntimeFlags {
   isDebug: boolean;
   /** 是否 Server 模式（使用 WebSocket 而非原生/HTTP）。 */
   isServerMode: boolean;
+  /** 宿主显式关闭原生消息通道。 */
+  schemeOnly?: boolean;
   /** 资源服务器 URL（Server 模式下 HTTP 通道的基址）。 */
   assetServerUrl?: string;
   /** WebSocket URL（Server 模式通道）。 */

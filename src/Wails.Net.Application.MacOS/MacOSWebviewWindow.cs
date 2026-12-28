@@ -1859,6 +1859,13 @@ public sealed class MacOSWebviewWindow : IWebviewWindowImpl
         ExecJS($"window.__wailsNative && window.__wailsNative.onMessage({escaped});");
     }
 
+    /// <inheritdoc />
+    public Task PostNativeMessageAsync(string message)
+    {
+        WailsApplication.Get()?.DispatchOnMainThread(() => PostNativeMessage(message));
+        return Task.CompletedTask;
+    }
+
     /// <summary>
     /// 处理 wails:// 自定义协议请求。
     /// <para>
@@ -1906,7 +1913,7 @@ public sealed class MacOSWebviewWindow : IWebviewWindowImpl
                 RequestBodyBytes = rawBody.Bytes,
                 WindowId = _id,
                 WindowName = _options.Name,
-                Origin = null,
+                DocumentUrl = GetURL(),
                 Headers = ReadRequestHeaders(request)
             };
             var response = await pipeline.HandleAsync(webviewRequest, cancellationToken).ConfigureAwait(true);
@@ -1915,7 +1922,7 @@ public sealed class MacOSWebviewWindow : IWebviewWindowImpl
             {
                 return; // 任务已被 WebKit 停止，不能再回调避免 crash
             }
-            CompleteTask(urlSchemeTask, (nint)response.StatusCode, response.ContentType, response.Body);
+            CompleteTask(urlSchemeTask, (nint)response.StatusCode, response.ContentType, response.Body, response.Headers);
         }
         catch (OperationCanceledException)
         {
@@ -1968,14 +1975,22 @@ public sealed class MacOSWebviewWindow : IWebviewWindowImpl
     /// <param name="statusCode">HTTP 状态码。</param>
     /// <param name="contentType">Content-Type。</param>
     /// <param name="body">响应体。</param>
-    private static void CompleteTask(IWKUrlSchemeTask task, nint statusCode, string contentType, byte[] body)
+    /// <param name="additional">统一管线提供的附加响应头。</param>
+    private static void CompleteTask(IWKUrlSchemeTask task, nint statusCode, string contentType, byte[] body,
+        IReadOnlyDictionary<string, string>? additional = null)
     {
         try
         {
             // 禁用本地缓存（参照 DevToys：no-store 防止用户脚本/资源更新后仍命中旧缓存）。
-            var headers = NSDictionary.FromObjectsAndKeys(
-                new object[] { contentType, body.Length.ToString(), "no-cache, max-age=0, must-revalidate, no-store" },
-                new object[] { "Content-Type", "Content-Length", "Cache-Control" });
+            var fields = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["Content-Type"] = contentType,
+                ["Content-Length"] = body.Length.ToString(),
+                ["Cache-Control"] = "no-cache, max-age=0, must-revalidate, no-store"
+            };
+            if (additional is not null)
+                foreach (var (key, value) in additional) fields[key] = value;
+            using var headers = NSDictionary.FromObjectsAndKeys(fields.Values.Cast<object>().ToArray(), fields.Keys.Cast<object>().ToArray());
             var response = new NSHttpUrlResponse(
                 task.Request.Url ?? NSUrl.FromString("wails://localhost/")!,
                 statusCode,
@@ -2000,29 +2015,7 @@ public sealed class MacOSWebviewWindow : IWebviewWindowImpl
     /// R2-4：创建或获取当前窗口的 <see cref="WebviewRequestPipeline"/>，懒加载并缓存。
     /// </summary>
     private WebviewRequestPipeline GetOrCreatePipeline()
-    {
-        if (_pipeline is not null)
-        {
-            return _pipeline;
-        }
-        var app = WailsApplication.Get();
-        var assetServer = app?.AssetServer;
-        _pipeline = new WebviewRequestPipeline(
-            ipcHandler: async (body, windowId, _, _) =>
-            {
-                if (app is null) return null;
-                var msg = await app.HandleMessageFromFrontend(body, windowId).ConfigureAwait(false);
-                return (object?)msg;
-            },
-            assetHandler: async (path, windowName, _) =>
-            {
-                if (assetServer is null) return null;
-                var bytes = await assetServer.ServeAsync(path, windowName).ConfigureAwait(false);
-                return (byte[]?)bytes;
-            },
-            mimeTypeResolver: path => assetServer?.GetMimeType(path) ?? "application/octet-stream");
-        return _pipeline;
-    }
+        => _pipeline ??= WebviewRequestPipeline.ForApplication(WailsApplication.Get());
 
     /// <summary>
     /// 读取请求体。

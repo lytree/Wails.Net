@@ -22,6 +22,20 @@ namespace Wails.Net.Application.Platform;
 /// </summary>
 public sealed class MacOSPlatformApp : IPlatformApp
 {
+#if MACOS
+    private readonly Managers.DesktopSystemTrayManager _trays = new(
+        static id => new MacOSSystemTray(id), static tray => tray is MacOSSystemTray { IsVisible: true });
+
+    /// <inheritdoc />
+    public Managers.ISystemTrayManager SystemTrayManager => _trays;
+
+    /// <inheritdoc />
+    public Managers.IClipboardManager ClipboardManager { get; } = new MacOSClipboard();
+
+    /// <inheritdoc />
+    public bool SupportsNativeMessageChannel => true;
+#endif
+
     /// <summary>
     /// 应用名称。
     /// </summary>
@@ -234,6 +248,7 @@ public sealed class MacOSPlatformApp : IPlatformApp
     public void Destroy()
     {
 #if MACOS
+        _trays.Dispose();
         AppKit.NSApplication.SharedApplication.Terminate(null);
 #else
         _stub.Destroy();

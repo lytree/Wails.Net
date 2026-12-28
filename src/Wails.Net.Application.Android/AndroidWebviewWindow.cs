@@ -278,7 +278,7 @@ public sealed class AndroidWebviewWindow : IWebviewWindowImpl
         // 对应 ADR-0002 §5：前端通过 window.WailsBridge.postMessage(json) 调用后端。
         // 注：.NET Android 工作负载的 Android.Webkit.WebView 不直接提供 AddWebMessageListener
         // （该方法属于 AndroidX WebKit 扩展），改用 AddJavascriptInterface 是标准做法。
-        _messageListener = new WailsWebMessageListener(_id);
+        _messageListener = new WailsWebMessageListener(_id) { Client = _webViewClient };
         webView.AddJavascriptInterface(_messageListener, "WailsBridge");
     }
 

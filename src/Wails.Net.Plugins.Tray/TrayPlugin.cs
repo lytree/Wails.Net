@@ -50,72 +50,69 @@ public class TrayPlugin : IPlugin
 
         var commands = context.Commands;
 
-        // === 托盘属性 ===
-        commands.MapCommand("tray.setIcon", (Action<ICommandContext, TrayIconOptions>)((ctx, opts) =>
-            GetTrayManagerOrThrow(ctx).SetIcon(GetActiveTrayOrThrow(ctx), opts.IconData)), CommandSecurity.Require("tray:allow-set"));
+        var permission = CommandSecurity.Require("tray:allow-set");
+        commands.MapCommandAsync<TrayIconOptions>("tray.create", (ctx, opts) =>
+            Dispatch(ctx, (manager, holder) =>
+            {
+                if (opts?.IconData is not { Length: > 0 }) throw new ArgumentException("托盘图标不能为空。");
+                if (holder.ActiveTray is not null) throw new InvalidOperationException("托盘已创建。");
+                var tray = manager.CreateSystemTray(opts.IconData);
+                holder.ActiveTray = tray;
+                if (ctx.WindowId is { } id && (ctx.Services.GetService<WailsApplication>() ?? WailsApplication.Get()) is { } app)
+                {
+                    // 定向回送创建者，同窗其他网页不应收到托盘操作。
+                    void Send(string name)
+                    {
+                        if (ReferenceEquals(holder.ActiveTray, tray)) app.EmitTo(id, "tray:" + name);
+                    }
+                    tray.OnTrayClick += () => Send("click");
+                    tray.OnTrayRightClick += () => Send("rightClick");
+                    tray.OnTrayDoubleClick += () => Send("doubleClick");
+                    tray.OnTrayRightDoubleClick += () => Send("rightDoubleClick");
+                    tray.OnTrayMouseEnter += () => Send("mouseEnter");
+                    tray.OnTrayMouseLeave += () => Send("mouseLeave");
+                }
+            }), permission);
 
-        commands.MapCommand("tray.setLabel", (Action<ICommandContext, TrayLabelOptions>)((ctx, opts) =>
-            GetTrayManagerOrThrow(ctx).SetLabel(GetActiveTrayOrThrow(ctx), opts.Label)), CommandSecurity.Require("tray:allow-set"));
-
-        commands.MapCommand("tray.setMenu", (Action<ICommandContext, TrayMenuOptions>)((ctx, opts) =>
-            GetTrayManagerOrThrow(ctx).SetMenu(GetActiveTrayOrThrow(ctx), opts.Menu)), CommandSecurity.Require("tray:allow-set"));
-
-        commands.MapCommand("tray.setTooltip", (Action<ICommandContext, TrayTooltipOptions>)((ctx, opts) =>
-            GetTrayManagerOrThrow(ctx).SetTooltip(GetActiveTrayOrThrow(ctx), opts.Tooltip)), CommandSecurity.Require("tray:allow-set"));
-
-        // === 显示状态 ===
-        commands.MapCommand("tray.destroy", (Action<ICommandContext>)(ctx =>
-        {
-            var manager = GetTrayManagerOrThrow(ctx);
-            var tray = GetActiveTrayOrThrow(ctx);
-            manager.DestroySystemTray(tray);
-            ctx.Services.GetRequiredService<TrayHolder>().ActiveTray = null;
-        }), CommandSecurity.Require("tray:allow-set"));
-
-        commands.MapCommand("tray.show", (Action<ICommandContext>)(ctx =>
-            GetTrayManagerOrThrow(ctx).Show(GetActiveTrayOrThrow(ctx))), CommandSecurity.Require("tray:allow-set"));
-
-        commands.MapCommand("tray.hide", (Action<ICommandContext>)(ctx =>
-            GetTrayManagerOrThrow(ctx).Hide(GetActiveTrayOrThrow(ctx))), CommandSecurity.Require("tray:allow-set"));
-
-        commands.MapCommand("tray.isVisible", (Func<ICommandContext, bool>)(ctx =>
-            GetTrayManagerOrThrow(ctx).IsVisible(GetActiveTrayOrThrow(ctx))), CommandSecurity.Require("tray:allow-set"));
+        commands.MapCommandAsync<TrayIconOptions>("tray.setIcon", (ctx, opts) =>
+            Dispatch(ctx, (m, h) => m.SetIcon(h.Required, opts.IconData)), permission);
+        commands.MapCommandAsync<TrayLabelOptions>("tray.setLabel", (ctx, opts) =>
+            Dispatch(ctx, (m, h) => m.SetLabel(h.Required, opts.Label)), permission);
+        commands.MapCommandAsync<TrayMenuOptions>("tray.setMenu", (ctx, opts) =>
+            Dispatch(ctx, (m, h) => m.SetMenu(h.Required, opts.Menu)), permission);
+        commands.MapCommandAsync<TrayTooltipOptions>("tray.setTooltip", (ctx, opts) =>
+            Dispatch(ctx, (m, h) => m.SetTooltip(h.Required, opts.Tooltip)), permission);
+        commands.MapCommandAsync<object?>("tray.destroy", ctx =>
+            Dispatch(ctx, (m, h) =>
+            {
+                m.DestroySystemTray(h.Required);
+                h.ActiveTray = null;
+            }), permission);
+        commands.MapCommandAsync<object?>("tray.show", ctx =>
+            Dispatch(ctx, (m, h) => m.Show(h.Required)), permission);
+        commands.MapCommandAsync<object?>("tray.hide", ctx =>
+            Dispatch(ctx, (m, h) => m.Hide(h.Required)), permission);
+        commands.MapCommandAsync<bool>("tray.isVisible", ctx =>
+            OnUiThread(ctx, (m, h) => m.IsVisible(h.Required)), permission);
     }
 
-    /// <summary>
-    /// 从命令上下文中获取系统托盘管理器。
-    /// 通过 <see cref="Application.SystemTrayManager"/> 获取平台注入的管理器实例。
-    /// </summary>
-    /// <param name="ctx">命令上下文。</param>
-    /// <returns>系统托盘管理器实例。</returns>
-    /// <exception cref="InvalidOperationException">当管理器未注入时抛出。</exception>
-    private static ISystemTrayManager GetTrayManagerOrThrow(ICommandContext ctx)
-    {
-        var app = WailsApplication.Get();
-        if (app?.SystemTrayManager is not { } manager)
+    private static Task<object?> Dispatch(ICommandContext ctx, Action<ISystemTrayManager, TrayHolder> action) =>
+        OnUiThread<object?>(ctx, (manager, holder) =>
         {
-            throw new InvalidOperationException("系统托盘管理器未注入，无法执行托盘命令");
-        }
+            action(manager, holder);
+            return null;
+        });
 
-        return manager;
-    }
-
-    /// <summary>
-    /// 获取当前活动的托盘实例。
-    /// 从 <see cref="TrayHolder"/> 单例中读取。若未创建托盘，抛出 <see cref="InvalidOperationException"/>。
-    /// </summary>
-    /// <param name="ctx">命令上下文。</param>
-    /// <returns>活动托盘实例。</returns>
-    /// <exception cref="InvalidOperationException">当托盘未创建时抛出。</exception>
-    private static ISystemTrayImpl GetActiveTrayOrThrow(ICommandContext ctx)
+    private static async Task<T> OnUiThread<T>(ICommandContext ctx, Func<ISystemTrayManager, TrayHolder, T> action)
     {
-        var holder = ctx.Services.GetService<TrayHolder>();
-        if (holder?.ActiveTray is not { } tray)
-        {
-            throw new InvalidOperationException("尚未创建系统托盘，请先通过 Application.SystemTrayManager.CreateSystemTray 创建");
-        }
-
-        return tray;
+        var app = ctx.Services.GetService<WailsApplication>() ?? WailsApplication.Get();
+        var manager = ctx.Services.GetService<ISystemTrayManager>() ?? app?.SystemTrayManager
+            ?? throw new InvalidOperationException("系统托盘管理器未注入，无法执行托盘命令");
+        var holder = ctx.Services.GetRequiredService<TrayHolder>();
+        var token = ctx.CancellationToken;
+        token.ThrowIfCancellationRequested();
+        if (app is null) return action(manager, holder);
+        return await app.InvokeOnMainThreadAsync(() => action(manager, holder), token).ConfigureAwait(false);
     }
 }
 
@@ -126,6 +123,8 @@ public class TrayPlugin : IPlugin
 /// </summary>
 public sealed class TrayHolder
 {
+    internal ISystemTrayImpl Required => ActiveTray ?? throw new InvalidOperationException("请先调用 tray.create 创建托盘。");
+
     /// <summary>当前活动的系统托盘实例，可为 null。</summary>
     public ISystemTrayImpl? ActiveTray { get; set; }
 }

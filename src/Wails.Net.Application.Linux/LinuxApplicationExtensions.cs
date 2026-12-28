@@ -1,9 +1,7 @@
 using Wails.Net.Application.Browser;
 using Wails.Net.Application.Hosting;
 using Wails.Net.Application.Managers;
-using Wails.Net.Application.Menus;
 using Wails.Net.Application.Platform;
-using Wails.Net.Application.SystemTray;
 
 namespace Wails.Net.Application;
 
@@ -56,9 +54,6 @@ public static class LinuxApplicationExtensions
         // 注册屏幕管理器服务，委托给 LinuxPlatformApp 的 Gdk.Display 屏幕实现。
         app.RegisterService(new ScreenManager(platformApp));
 
-        // 注册系统托盘管理器，委托给 LinuxSystemTray 的 GTK4 模拟托盘实现。
-        app.SystemTrayManager = new LinuxSystemTrayManager();
-
         // 注册快捷键绑定管理器，委托给 LinuxKeyBindingManager 的 GTK4 ShortcutController 实现。
         app.KeyBindingManager = new LinuxKeyBindingManager();
 
@@ -67,74 +62,5 @@ public static class LinuxApplicationExtensions
         app.BrowserManager = new LinuxBrowserManager();
 
         return app;
-    }
-
-    /// <summary>
-    /// Linux 平台系统托盘管理器实现。
-    /// 对应 Go 版 application.go 中的 SystemTrayManager。
-    /// 通过 LinuxSystemTray 创建和销毁托盘实例。
-    /// </summary>
-    private sealed class LinuxSystemTrayManager : ISystemTrayManager
-    {
-        /// <inheritdoc />
-        public ISystemTrayImpl CreateSystemTray(byte[] icon)
-        {
-            var tray = new LinuxSystemTray();
-            tray.SetIcon(icon);
-            tray.Show();
-            return tray;
-        }
-
-        /// <inheritdoc />
-        public void DestroySystemTray(ISystemTrayImpl tray)
-        {
-            tray.Destroy();
-        }
-
-        /// <inheritdoc />
-        public void SetIcon(ISystemTrayImpl tray, byte[]? iconData)
-        {
-            if (iconData is not null)
-            {
-                tray.SetIcon(iconData);
-            }
-        }
-
-        /// <inheritdoc />
-        public void SetLabel(ISystemTrayImpl tray, string label)
-        {
-            tray.SetLabel(label);
-        }
-
-        /// <inheritdoc />
-        public void SetMenu(ISystemTrayImpl tray, Menu? menu)
-        {
-            tray.SetMenu(menu);
-        }
-
-        /// <inheritdoc />
-        public void SetTooltip(ISystemTrayImpl tray, string tooltip)
-        {
-            tray.SetTooltip(tooltip);
-        }
-
-        /// <inheritdoc />
-        public void Show(ISystemTrayImpl tray)
-        {
-            tray.Show();
-        }
-
-        /// <inheritdoc />
-        public void Hide(ISystemTrayImpl tray)
-        {
-            tray.Hide();
-        }
-
-        /// <inheritdoc />
-        public bool IsVisible(ISystemTrayImpl tray)
-        {
-            // Linux 托盘可见性由桌面环境管理，D-Bus 注册成功即视为可见
-            return tray is LinuxSystemTray;
-        }
     }
 }

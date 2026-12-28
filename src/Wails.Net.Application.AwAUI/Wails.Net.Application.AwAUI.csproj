@@ -1,12 +1,42 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
-    <Description>Wails.Net 的可选 Windows AwAUI 自绘窗口与嵌入式 WebView 宿主。</Description>
+    <Description>Wails.Net 的可选 AwAUI 跨平台自绘窗口与嵌入式 WebView 宿主（Windows 支持 WebView2 DirectComposition 实时合成）。</Description>
+    <TargetFrameworks>net10.0;net10.0-windows10.0.19041.0</TargetFrameworks>
+    <!-- Directory.Build.props 默认设置了 TargetFramework=net10.0，须清空才能让多目标生效 -->
+    <TargetFramework></TargetFramework>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <!-- 不使用 AwAUI.Desktop.App/平台元包的 ModuleInitializer：跨平台库 DLL 在运行时按当前 OS 显式注册后端 -->
     <IsPackable>true</IsPackable>
   </PropertyGroup>
+
   <ItemGroup>
+    <InternalsVisibleTo Include="Wails.Net.Demo.AwAUI" />
     <ProjectReference Include="..\Wails.Net.Application\Wails.Net.Application.csproj" />
-    <PackageReference Include="AwAUI.Desktop.Windows" />
+    <PackageReference Include="AwAUI.Desktop" />
     <PackageReference Include="AwAUI.WebView.Desktop" />
+    <PackageReference Include="AwAUI.Win32" />
+    <PackageReference Include="AwAUI.Rhi.D3D11" />
+    <PackageReference Include="AwAUI.MacOS" />
+    <PackageReference Include="AwAUI.Rhi.Metal" />
+    <PackageReference Include="AwAUI.Framebuffer" />
+    <PackageReference Include="AwAUI.X11" />
+    <PackageReference Include="AwAUI.Wayland" />
+    <PackageReference Include="AwAUI.Rhi.Gles" />
+    <PackageReference Include="AwAUI.Rhi.Vulkan" />
+    <PackageReference Include="AwAUI.Linux.Gtk" />
+    <!-- AwAUI 0.3.28 的分析器针对 Roslyn 5.12 构建；仅在编译期提供对应工具集，不向包消费者传递 -->
+    <PackageReference Include="Microsoft.Net.Compilers.Toolset" PrivateAssets="all" />
+    <Content Include="buildTransitive\Wails.Net.Application.AwAUI.targets" Pack="true" PackagePath="buildTransitive\Wails.Net.Application.AwAUI.targets" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(TargetFramework)' != 'net10.0-windows10.0.19041.0'">
+    <!-- 纯 BCL 实现（命名管道 + Mutex + CurrentUserOnly），跨平台复用，无需引用 Windows 项目 -->
+    <Compile Include="..\Wails.Net.Application.Windows\WindowsSingleInstance.cs" Link="WindowsSingleInstance.cs" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(TargetFramework)' == 'net10.0-windows10.0.19041.0'">
+    <ProjectReference Include="..\Wails.Net.Application.Windows\Wails.Net.Application.Windows.csproj" />
+    <PackageReference Include="Microsoft.Web.WebView2" />
+    <PackageReference Include="Microsoft.Windows.CsWin32" PrivateAssets="all" />
   </ItemGroup>
 </Project>

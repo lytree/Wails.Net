@@ -490,13 +490,7 @@ public sealed class PermissionManager
         }
 
         // 优先检查全局授权（Window=null）
-        var granted = _grantedPermissions.ContainsKey(new PermissionKey(permissionId, null));
-
-        // 若提供了 windowName，再检查窗口级授权
-        if (!granted && !string.IsNullOrEmpty(windowName))
-        {
-            granted = _grantedPermissions.ContainsKey(new PermissionKey(permissionId, windowName));
-        }
+        var granted = HasExplicitGrant(permissionId, windowName);
 
         // 强制 DenyByDefault 语义
         if (!granted && _options.DenyByDefault)
@@ -506,6 +500,11 @@ public sealed class PermissionManager
 
         return granted || !_options.DenyByDefault;
     }
+
+    // 受限文件要求显式授权，即使应用其余命令采用兼容模式。
+    internal bool HasExplicitGrant(string permissionId, string? windowName) =>
+        _grantedPermissions.ContainsKey(new PermissionKey(permissionId, null)) ||
+        (!string.IsNullOrEmpty(windowName) && _grantedPermissions.ContainsKey(new PermissionKey(permissionId, windowName)));
 
     /// <summary>
     /// 检查指定窗口是否已授权该权限，并校验调用来源 URL。

@@ -2,38 +2,32 @@
  * Wails.Net 自包含前端传输层。
  *
  * 设计目标：前端不再依赖 C# 端注入的 `window.wails` / `window._wailsInvoke`，
- * 由本包自行完成通道选择、序列化、分块、取消与响应解包。仅读取 C# 注入的
+ * 由本包自行完成通道选择、序列化、取消与响应解包。仅读取 C# 注入的
  * 小型 `window._wails` 标志对象（platform / isServerMode / 各 URL）作为配置。
  *
- * 三态通道策略：
+ * 二态通道策略（RH-IPC-04，2026-11-15 收敛）：
  *  1. Server 模式（isServerMode 或配置了 webSocketUrl）→ WebSocket（`ws://localhost:34116/wails/ws`）
- *  2. 原生 postMessage（WebView2 / WebKitGTK / Android），且消息 ≤ 512KB → 低延迟副通道
- *  3. 其余 → HTTP `POST /wails/message`（超过 512KB 自动分块上传）
- * 取消消息始终走可靠通道（Server 模式走 WS，否则走 HTTP）。
+ *  2. 桌面模式 → 原生 postMessage（WebView2 / WebKitGTK / macOS / Android），
+ *     消息体超过 512KB 时改为单次 scheme `POST /wails/message`
+ *     （由平台请求拦截承载，不再有分块上传协议）。
+ * 取消消息始终走可靠通道（Server 模式走 WS，否则走 scheme POST）。
+ *
+ * 为什么去掉第三态（HTTP 分块）：分块端点 `POST /wails/message` 从未被独立 HTTP
+ * 监听传输服务（该传输生产零装配），桌面模式下分块请求会落到平台拦截上并因
+ * 单个 chunk 不是完整 JSON 而失败——即分块协议在任何路径上都不可用。
  */
 import { toCallError } from "./call-error.js";
 import { fnv1a } from "./fnv1a.js";
 import { readRuntimeFlags, } from "./types.js";
-const CHUNK_THRESHOLD = 512 * 1024; // 512KB：原生/HTTP 分界（按 JSON 字符串长度）
-const CHUNK_SIZE = 1000000; // 1MB：单 chunk 字节上限（后端限制 ≤ 1MB）
+/** 原生 postMessage 通道的单条消息上限（按 JSON 字符串长度）；超过则改走 scheme POST。 */
+const NATIVE_MAX_LENGTH = 512 * 1024; // 512KB
 const DEFAULT_WS_URL = "ws://localhost:34116/wails/ws";
-function randomId(len = 21) {
-    const alphabet = "useandom-26T198340PX75pxJACKVERYMINDBUSHWOLF_GQZbfghjklqvwyzrict";
-    const arr = new Uint8Array(len);
-    const cryptoObj = globalThis.crypto;
-    if (cryptoObj?.getRandomValues) {
-        cryptoObj.getRandomValues(arr);
-    }
-    else {
-        for (let i = 0; i < len; i++)
-            arr[i] = Math.floor(Math.random() * 256);
-    }
-    let id = "";
-    for (let i = 0; i < len; i++) {
-        id += alphabet[arr[i] % alphabet.length];
-    }
-    return id;
-}
+/**
+ * 通道下行事件名保留前缀（RH-IPC-05）。
+ * 后端以 `wails:channel:<channelId>` 事件名经事件下行通道投递 Channel 消息，
+ * 前端在派发用户事件回调之前拦截该命名空间。与后端 `ChannelProtocol.EventPrefix` 对齐。
+ */
+const CHANNEL_EVENT_PREFIX = "wails:channel:";
 /** 传输层实现。 */
 export class Transport {
     constructor() {
@@ -44,6 +38,13 @@ export class Transport {
             value: new Map()
         });
         Object.defineProperty(this, "eventCallbacks", {
+            enumerable: true,
+            configurable: true,
+            writable: true,
+            value: new Map()
+        });
+        /** 通道下行回调注册表（RH-IPC-05）：channelId → 回调集合。 */
+        Object.defineProperty(this, "channelCallbacks", {
             enumerable: true,
             configurable: true,
             writable: true,
@@ -106,8 +107,12 @@ export class Transport {
         });
     }
     /** 初始化通道检测与下行监听。幂等。 */
-    init() {
+    init(nativeOnly = false) {
         if (this.initialized)
+            return;
+        const localPage = typeof window !== "undefined" &&
+            (window.location?.protocol === "wails:" || window.location?.hostname === "wails.localhost");
+        if (nativeOnly && !localPage && (typeof window === "undefined" || !this.detectNativePost()))
             return;
         this.initialized = true;
         const flags = readRuntimeFlags();
@@ -119,10 +124,36 @@ export class Transport {
             // 非浏览器环境（如测试）：跳过通道初始化。
             return;
         }
-        this.nativePost = this.detectNativePost();
+        this.nativePost = flags?.schemeOnly ? undefined : this.detectNativePost();
         this.registerDownlink();
+        if (!this.serverMode && this.nativePost) {
+            try {
+                this.nativePost('{"type":"ipc.hello"}');
+            }
+            catch {
+                if (localPage)
+                    void this.handshakeScheme();
+            }
+        }
+        else if (!this.serverMode && localPage) {
+            void this.handshakeScheme();
+        }
         if (this.serverMode)
             this.connectWs();
+    }
+    async handshakeScheme() {
+        const post = (body) => fetch(this.messageUrl, {
+            method: "POST", headers: this.buildHeaders(), body,
+        });
+        try {
+            const response = await post('{"type":"ipc.hello"}');
+            if (!response.ok)
+                return;
+            const challenge = await response.text();
+            if (/^\{"type":"ipc\.challenge","id":"[0-9a-f]{32}"\}$/.test(challenge))
+                await post(challenge);
+        }
+        catch { /* 旧宿主不支持握手，业务消息仍可独立调用。 */ }
     }
     /** 释放资源（清理 WS 与监听器）。 */
     destroy() {
@@ -142,6 +173,7 @@ export class Transport {
         }
         this.pending.clear();
         this.eventCallbacks.clear();
+        this.channelCallbacks.clear();
         this.initialized = false;
     }
     ensureInit() {
@@ -164,7 +196,9 @@ export class Transport {
             // 注意：探测键必须是 WailsBridge 而非 wails——本包自身会挂载 window.wails.invoke，
             // 用 wails.invoke 探测会在任意平台产生误判，把消息发进自己的 API。
             return (s) => {
-                w.WailsBridge.invoke(s);
+                const reply = w.WailsBridge.invoke(s);
+                if (reply)
+                    this.onNativeMessage(reply);
             };
         }
         return undefined;
@@ -231,8 +265,12 @@ export class Transport {
         };
     }
     // ----- 公共调用 API -----
-    /** 发起一次需要响应的调用（call / query 等）。 */
-    invoke(type, payload) {
+    /**
+     * 发起一次需要响应的调用（call / query 等）。
+     * @param opts 可选参数。`channel`：绑定通道 ID（RH-IPC-05），payload 会附带
+     *   `channelId` 字段，后端命令可通过 `ICommandContext.Channel` 取得通道实例。
+     */
+    invoke(type, payload, opts) {
         this.ensureInit();
         const id = this.nextId();
         const promise = new Promise((resolve, reject) => {
@@ -240,13 +278,21 @@ export class Transport {
         });
         promise.callId = id;
         promise.cancel = () => this.cancel(id);
-        void this.dispatch({ id, type, payload });
+        const body = opts?.channel != null && payload !== null && typeof payload === "object"
+            ? { ...payload, channelId: opts.channel }
+            : payload;
+        void this.dispatch({ id, type, payload: body }).catch(error => {
+            const pending = this.pending.get(id);
+            this.pending.delete(id);
+            if (pending && !pending.cancelled)
+                pending.reject(error);
+        });
         return promise;
     }
     /** 发起一次无需响应的发送（event.emit / drag / contextmenu）。 */
     send(type, payload) {
         this.ensureInit();
-        void this.dispatch({ id: this.nextId(), type, payload });
+        void this.dispatch({ id: this.nextId(), type, payload }).catch(error => console?.error?.("[wails] send failed:", error));
     }
     /** 取消一个进行中的调用。 */
     cancel(callId) {
@@ -263,7 +309,7 @@ export class Transport {
             this.ws.send(JSON.stringify(msg));
         }
         else {
-            void this.sendCancelHttp(msg);
+            void this.sendCancelPost(msg);
         }
     }
     // ----- 事件订阅 -----
@@ -311,8 +357,15 @@ export class Transport {
     /**
      * 派发下行事件到本地订阅者（OPT-EVENT-001/002）。
      * 支持通配符模式匹配（`*` 后缀前缀匹配）与定向事件标识透传。
+     * RH-IPC-05：`wails:channel:*` 保留命名空间在进入用户回调前被拦截并路由到通道订阅者。
      */
     _emitEvent(name, data, senderWindowId = null, targetWindowId = null) {
+        // 通道下行（RH-IPC-05）：事件名 `wails:channel:<id>`，载荷 `{ event, payload, closed }`。
+        // 在用户事件回调之前路由，通配符订阅（如 `wails:*`）不会看到通道消息。
+        if (name.startsWith(CHANNEL_EVENT_PREFIX)) {
+            this._emitChannelMessage(name.slice(CHANNEL_EVENT_PREFIX.length), data);
+            return;
+        }
         const callbacks = [];
         for (const [pattern, set] of this.eventCallbacks) {
             if (!Transport.matchesPattern(name, pattern))
@@ -331,6 +384,39 @@ export class Transport {
             }
         }
     }
+    // ----- 通道订阅（RH-IPC-05） -----
+    /** 订阅通道下行消息，返回取消订阅函数。 */
+    onChannelMessage(id, cb) {
+        let set = this.channelCallbacks.get(id);
+        if (!set) {
+            set = new Set();
+            this.channelCallbacks.set(id, set);
+        }
+        set.add(cb);
+        return () => {
+            const cur = this.channelCallbacks.get(id);
+            if (!cur)
+                return;
+            cur.delete(cb);
+            if (cur.size === 0)
+                this.channelCallbacks.delete(id);
+        };
+    }
+    /** 派发通道下行消息到订阅者。载荷形如 `{ event, payload, closed }`。 */
+    _emitChannelMessage(id, data) {
+        const d = (data ?? {});
+        const set = this.channelCallbacks.get(id);
+        if (!set)
+            return;
+        for (const cb of [...set]) {
+            try {
+                cb(d.payload, d.event ?? null, d.closed === true);
+            }
+            catch (err) {
+                console?.error?.(`[wails] channel "${id}" callback threw:`, err);
+            }
+        }
+    }
     // ----- 通道分发 -----
     async dispatch(msg) {
         if (this.serverMode && this.ws && this.ws.readyState === WebSocket.OPEN) {
@@ -340,50 +426,37 @@ export class Transport {
         const native = this.nativePost;
         if (native) {
             const s = JSON.stringify(msg);
-            if (s.length <= CHUNK_THRESHOLD) {
+            if (s.length <= NATIVE_MAX_LENGTH) {
                 native(s);
                 return;
             }
         }
-        await this.sendHttp(msg);
+        await this.sendSchemePost(msg);
     }
-    async sendHttp(msg) {
+    /**
+     * 通过 `POST /wails/message` 单次发送（不分块）。
+     * 桌面模式由平台请求拦截（WebResourceRequested / wails:// scheme /
+     * ShouldInterceptRequest）承载，Server 模式是 WS 断开时的兜底。
+     */
+    async sendSchemePost(msg) {
         const body = JSON.stringify(msg);
-        const byteLen = new TextEncoder().encode(body).length;
-        if (byteLen <= CHUNK_THRESHOLD) {
-            const resp = await fetch(this.messageUrl, {
-                method: "POST",
-                headers: this.buildHeaders(),
-                body,
-            });
-            await this.handleHttpResponse(resp);
+        const resp = await fetch(this.messageUrl, {
+            method: "POST",
+            headers: this.buildHeaders(),
+            body,
+        });
+        if (!resp.ok)
+            throw new Error(`IPC HTTP ${resp.status}`);
+        const text = await resp.text();
+        if (!text) {
+            if (this.pending.has(msg.id))
+                throw new Error("IPC 响应为空");
             return;
         }
-        // 分块上传
-        const bytes = new TextEncoder().encode(body);
-        const total = Math.max(1, Math.ceil(bytes.length / CHUNK_SIZE));
-        const chunkId = randomId(21);
-        for (let i = 0; i < total; i++) {
-            const slice = bytes.subarray(i * CHUNK_SIZE, Math.min((i + 1) * CHUNK_SIZE, bytes.length));
-            const headers = {
-                ...this.buildHeaders(),
-                "x-wails-chunk-id": chunkId,
-                "x-wails-chunk-index": String(i),
-                "x-wails-chunk-total": String(total),
-            };
-            const resp = await fetch(this.messageUrl, {
-                method: "POST",
-                headers,
-                body: slice,
-            });
-            if (i < total - 1) {
-                if (!resp.ok) {
-                    console?.error?.(`[wails] chunk ${i}/${total} upload failed: ${resp.status}`);
-                }
-                continue;
-            }
-            await this.handleHttpResponse(resp);
-        }
+        const response = JSON.parse(text);
+        if (this.pending.has(msg.id) && response?.id !== msg.id)
+            throw new Error("IPC 响应 ID 不匹配");
+        this.handleResponse(response);
     }
     /**
      * 构造 HTTP 请求头（OPT-IPC-002）。
@@ -396,7 +469,7 @@ export class Transport {
         }
         return headers;
     }
-    async sendCancelHttp(msg) {
+    async sendCancelPost(msg) {
         try {
             await fetch(this.messageUrl, {
                 method: "POST",
@@ -408,20 +481,13 @@ export class Transport {
             console?.error?.("[wails] cancel failed:", err);
         }
     }
-    async handleHttpResponse(resp) {
-        try {
-            const text = await resp.text();
-            if (!text)
-                return;
-            const data = JSON.parse(text);
-            this.handleResponse(data);
-        }
-        catch {
-            /* ignore */
-        }
-    }
     onNativeMessage(json) {
         try {
+            if (/^\{"type":"ipc\.challenge","id":"[0-9a-f]{32}"\}$/.test(json)) {
+                if (!this.serverMode)
+                    this.nativePost?.(json);
+                return;
+            }
             const data = JSON.parse(json);
             if (data && data.type === "event" && typeof data.name === "string") {
                 const evt = data;
@@ -486,4 +552,6 @@ export function bindingId(fullName) {
 const transportHost = globalThis;
 transportHost.__wailsTransport ?? (transportHost.__wailsTransport = new Transport());
 export const transport = transportHost.__wailsTransport;
+// 仅加载模块而未发起业务调用的桌面页面也需要接收宿主事件。
+transport.init(true);
 //# sourceMappingURL=transport.js.map

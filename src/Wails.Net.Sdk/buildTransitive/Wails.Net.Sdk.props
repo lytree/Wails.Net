@@ -80,13 +80,12 @@
   </PropertyGroup>
 
   <!--
-    Windows 平台：自动启用 WindowsForms（剪贴板等 Win32 互操作需要）。
-    仅当消费者未显式设置时才自动启用。
-    当 WailsNetPlatform=windows 时启用，无论 TFM 是否包含 windows 后缀
-    （支持 Debug 模式下 net10.0 TFM 自动选择 windows 平台的场景）。
+    Windows 平台：不启用 WindowsForms（剪贴板、原生对话框、屏幕枚举、托盘等均由 CsWin32 Win32 API 直接实现），
+    确保最终应用仅依赖 Microsoft.NETCore.App，而不引入 Microsoft.WindowsDesktop.App 运行时。
   -->
   <PropertyGroup Condition="'$(WailsNetPlatform)' == 'windows'">
-    <UseWindowsForms Condition="'$(UseWindowsForms)' == ''">true</UseWindowsForms>
+    <UseWindowsForms Condition="'$(UseWindowsForms)' == ''">false</UseWindowsForms>
+    <UseWPF Condition="'$(UseWPF)' == ''">false</UseWPF>
     <EnableWindowsTargeting Condition="'$(EnableWindowsTargeting)' == ''">true</EnableWindowsTargeting>
   </PropertyGroup>
 

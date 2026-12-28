@@ -70,6 +70,8 @@ public partial class Application
     /// <param name="data">附加数据，可为 null。</param>
     public void DispatchWindowEvent(uint windowId, uint eventType, object? data = null)
     {
+        if (eventType == (uint)WindowEventType.WindowRuntimeReady)
+            SignalMilestone(ApplicationMilestone.RuntimeInjected);
         var window = GetWindow(windowId);
         if (window is not null)
         {

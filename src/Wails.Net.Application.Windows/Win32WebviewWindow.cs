@@ -829,11 +829,6 @@ public sealed partial class Win32WebviewWindow : IWebviewWindowImpl, IDisposable
                 Application.Get()?.HandlePlatformEvent((uint)wParam.Value);
                 return default;
 
-            case WindowsPlatformApp.WmAppSingleInstance:
-                // 单实例通知：读取新实例传入的命令行参数并分发事件。
-                WindowsPlatformApp.HandleSingleInstanceNotification();
-                return default;
-
             case WmSize:
                 // 窗口大小变化，同步 WebView2 边界并触发 WindowResized 事件。
                 // 对应 Wails v3 Go 版本中的 emit(WindowResized) 调用。
@@ -923,8 +918,8 @@ public sealed partial class Win32WebviewWindow : IWebviewWindowImpl, IDisposable
                     // 同时触发 WindowFileDropTarget 事件携带 DropTargetDetails。
                     // 对应 Wails v3 Go 版本 DropTargetDetails 结构与
                     // emit(WindowFileDropTarget, dropTargetDetails) 调用。
-                    var pt = new Point();
-                    if (DragQueryPoint(hDrop, ref pt))
+                    var pt = new System.Drawing.Point();
+                    if (PInvoke.DragQueryPoint(new global::Windows.Win32.UI.Shell.HDROP(hDrop), out pt))
                     {
                         instance.QueryDropTargetAndEmit(pt.X, pt.Y);
                     }

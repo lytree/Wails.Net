@@ -9,6 +9,18 @@ namespace Wails.Net.Application.Menus;
 /// </summary>
 internal static class MenuRoleHelper
 {
+    /// <summary>原生和自绘 WebView 的编辑命令白名单，对应 Wails v3 menu_windows.go。</summary>
+    internal static string? EditorCommand(MenuRole role) => role switch
+    {
+        MenuRole.Copy => "copy",
+        MenuRole.Cut => "cut",
+        MenuRole.Paste => "paste",
+        MenuRole.SelectAll => "selectAll",
+        MenuRole.Undo => "undo",
+        MenuRole.Redo => "redo",
+        _ => null
+    };
+
     /// <summary>
     /// 获取角色的默认本地化标签文本（中文）。
     /// </summary>

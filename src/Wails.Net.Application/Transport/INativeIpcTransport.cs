@@ -45,6 +45,13 @@ public interface INativeIpcTransport : IWailsEventListener
     /// <param name="windowId">窗口 ID。</param>
     void UnregisterWindow(uint windowId);
 
+    /// <summary>等待当前网页完成双向原生消息握手。关闭或替换端点时取消等待。</summary>
+    Task WaitForIpcReadyAsync(uint windowId, CancellationToken cancellationToken = default)
+        => throw new NotSupportedException("当前传输不支持原生 IPC 握手。");
+
+    /// <summary>导航开始时使旧页面的握手和未完成响应失效，对应 Wails v3 窗口导航。</summary>
+    void BeginNavigation(uint windowId) { }
+
     /// <summary>
     /// 向指定窗口推送消息（后端 → 前端）。
     /// 平台实现通过 WebView 原生 API

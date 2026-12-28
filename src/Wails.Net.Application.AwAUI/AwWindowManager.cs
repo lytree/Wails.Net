@@ -63,6 +63,7 @@ public sealed class AwWindowManager
     private readonly WindowManager _registry;
     private readonly Dictionary<uint, AwWindow> _windows = new();
     private volatile uint _activeId;
+    private global::AwAUI.Platform.WindowTheme? _themeOverride;
 
     internal AwWindowManager(IServiceProvider services, DesktopApplicationLifetime desktop, IDispatcher dispatcher)
     {
@@ -78,6 +79,8 @@ public sealed class AwWindowManager
     /// <summary>获取窗口数量，须在 UI 线程读取。</summary>
     public int Count { get { VerifyAccess(); return _windows.Count; } }
     internal uint ActiveId => _activeId;
+
+    internal AwWindow? FindByWindow(Window window) => _windows.Values.FirstOrDefault(w => w.Window == window);
 
     /// <summary>在 UI 线程执行操作，允许从事件处理线程调用。</summary>
     public void Dispatch(Action action)
@@ -124,6 +127,7 @@ public sealed class AwWindowManager
             throw new ArgumentException("同一窗口内的网页名称不可重复。", nameof(views));
 
         var window = new Window(options);
+        if (_themeOverride is { } theme) window.Theme = theme;
         var endpoints = new List<AwWebView>();
         uint? registered = null;
         try
@@ -133,17 +137,24 @@ public sealed class AwWindowManager
             foreach (var view in views)
             {
                 var endpoint = new AwEndpoint(view.Name, view.Entry, _dispatcher, Services);
+                uint id;
                 try
                 {
-                    var id = _registry.RegisterHostedWindow(view.Name, () => Dispatch(() => window.Close()), endpoint);
-                    endpoints.Add(new AwWebView(id, view.Name, endpoint));
-                    registered ??= id;
+                    id = _registry.RegisterHostedWindow(view.Name, () => Dispatch(() => window.Close()), endpoint);
                 }
                 catch
                 {
                     endpoint.Dispose();
                     throw;
                 }
+                endpoints.Add(new AwWebView(id, view.Name, endpoint));
+                registered ??= id;
+                var application = Services.GetRequiredService<Application>();
+                endpoint.Controller.RegisterResourceHandler("app", new AwAssets(application, id, endpoint.Source, endpoint.Closed));
+                endpoint.Controller.NavigationStarting += e =>
+                {
+                    if (e.Uri == endpoint.Source) application.BeginWindowNavigation(id);
+                };
             }
             var ownerId = registered!.Value;
             var item = new AwWindow(ownerId, name, window, endpoints.AsReadOnly());
@@ -191,6 +202,13 @@ public sealed class AwWindowManager
     internal void ReleaseAll()
     {
         foreach (var id in _windows.Keys.ToArray()) Release(id);
+    }
+
+    internal void SetTheme(global::AwAUI.Platform.WindowTheme theme)
+    {
+        VerifyAccess();
+        _themeOverride = theme;
+        foreach (var item in _windows.Values.ToArray()) item.Window.Theme = theme;
     }
 
     internal void SetVisible(bool visible)

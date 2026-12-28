@@ -38,6 +38,7 @@ builder.Configure(options =>
 
 // 注册绑定服务
 builder.Services.AddSingleton<TrayLogService>();
+builder.Services.AddSingleton<NotificationService>();
 
 // 启用内置 TrayPlugin（提供 tray.setIcon / tray.setLabel / tray.show / tray.hide 等命令）
 builder.UsePlugin<TrayPlugin>();
@@ -87,7 +88,7 @@ app.Options.OnAfterStart = () =>
         });
     }
 
-    // 创建系统托盘（使用内置示例图标，1x1 蓝色 PNG，跨平台无需 System.Drawing.Common）
+    // 创建系统托盘（使用内置示例图标，32×32 PNG，跨平台无需 System.Drawing.Common）
     var iconBytes = CreateSampleIconBytes();
     var manager = app.SystemTrayManager;
     if (manager is null)
@@ -130,7 +131,7 @@ app.Options.OnAfterStart = () =>
     {
         trayLogService.RecordEvent("menu", "发送通知");
         // 使用框架 NotificationService 发送系统通知
-        var notifier = app.Services.Services.OfType<NotificationService>().FirstOrDefault();
+        var notifier = desktopApp.Services.GetService<NotificationService>();
         notifier?.SendNotification("Wails.Net 托盘通知", "您点击了托盘菜单中的「发送通知」项");
     });
     menu.AddSeparator();
@@ -145,31 +146,12 @@ app.Options.OnAfterStart = () =>
     manager.Show(tray);
 
     // 将托盘实例写入 TrayHolder，供 TrayPlugin 的 tray.* 命令操作
-    var holder = app.Services.Services.OfType<TrayHolder>().FirstOrDefault();
-    if (holder is not null)
-    {
-        holder.ActiveTray = tray;
-    }
+    desktopApp.Services.GetRequiredService<TrayHolder>().ActiveTray = tray;
 
     trayLogService.RecordEvent("info", "系统托盘已创建并显示");
 };
 
-// 生成 1x1 蓝色像素 PNG 图标字节（跨平台，无需 System.Drawing.Common）
-// 包含 PNG 签名 + IHDR（1x1, 8-bit RGBA）+ IDAT（zlib 压缩的透明像素）+ IEND
-static byte[] CreateSampleIconBytes()
-{
-    return new byte[]
-    {
-        0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, // PNG signature
-        0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52, // IHDR chunk header (length=13)
-        0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, // width=1, height=1
-        0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4, // bitdepth=8, colortype=6(RGBA), CRC
-        0x89, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x44, 0x41, // IDAT chunk header (length=13)
-        0x54, 0x08, 0xD7, 0x63, 0xF8, 0xCF, 0xC0, 0x00, // zlib stream + deflate data
-        0x00, 0x00, 0x03, 0x00, 0x01, 0x5C, 0xCD, 0xFF, // CRC
-        0x69, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, // IEND chunk header (length=0)
-        0x44, 0xAE, 0x42, 0x60, 0x82                     // IEND CRC
-    };
-}
+static byte[] CreateSampleIconBytes() => Convert.FromBase64String(
+    "iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAAo0lEQVR4nN2Tyw2AMAxDOwNbsi4LwRWVNI3jpB8i9YJp3pMRpew+x3ndQ2HWMw0cKsKAaZFIOCyRATdLZMJNElMF6hff4wFp99cTQBewAh8J7xLm3v4C3gwS0Jahz5sCnjql8Xw2dwPSuBtAW6gBWvZvASSnBSSINTMJeP8GJFfh1haijigwSqIJX0IgW6ILz5QwwzMkYHiUCAVmRELBPSlmwQN+FyQG4E2Y1AAAAABJRU5ErkJggg==");
 
 await desktopApp.RunAsync();

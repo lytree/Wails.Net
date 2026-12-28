@@ -1,0 +1,13 @@
+<Project>
+  <!--
+    Wails.Net.Application.AwAUI 构建期修补（随包下发并随根 Directory.Build.targets 同源复用）。
+    与 Wails.Net.Application.Windows 一样剔除 WebView2 包无条件下发的 Wpf.dll 与 WinForms.dll 引用，
+    避免 WindowsBase 版本冲突以及把桌面 UI 框架程序集带入输出目录。
+  -->
+  <Target Name="DropAwAUIWebView2WpfReference" BeforeTargets="ResolveAssemblyReferences">
+    <ItemGroup>
+      <Reference Remove="@(Reference)" Condition="'%(Filename)' == 'Microsoft.Web.WebView2.Wpf'" />
+      <Reference Remove="@(Reference)" Condition="'%(Filename)' == 'Microsoft.Web.WebView2.WinForms'" />
+    </ItemGroup>
+  </Target>
+</Project>

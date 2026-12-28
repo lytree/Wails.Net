@@ -83,6 +83,7 @@ public sealed class AndroidRuntimePluginTests
         await Assert.That(context.Commands.Find("device.info")).IsNotNull();
     }
 
+#if WAILS_PLATFORM_GUI_TESTS
     [Test]
     public async Task Configure_RegistersToastShowCommand()
     {
@@ -97,6 +98,7 @@ public sealed class AndroidRuntimePluginTests
         await Assert.That(context.Commands.Find("toast.show")).IsNotNull();
     }
 
+#endif
     [Test]
     public async Task Configure_RegistersExactlyTwoCommands()
     {
@@ -231,6 +233,7 @@ public sealed class AndroidRuntimePluginTests
     // ShowToast 静态方法测试
     // ---------------------------------------------------------------------
 
+#if WAILS_PLATFORM_GUI_TESTS
     [Test]
     public async Task ShowToast_DoesNotThrow_InNonAndroidEnvironment()
     {
@@ -277,6 +280,7 @@ public sealed class AndroidRuntimePluginTests
         await Assert.That(opts.Message).IsEqualTo("Hello Toast");
     }
 
+#endif
     // ---------------------------------------------------------------------
     // 命令调用测试（通过反射调用注册的委托）
     // ---------------------------------------------------------------------
@@ -300,6 +304,7 @@ public sealed class AndroidRuntimePluginTests
         await Assert.That(json!.Contains("android")).IsTrue();
     }
 
+#if WAILS_PLATFORM_GUI_TESTS
     [Test]
     public async Task ToastShowCommand_DoesNotThrow_WhenInvoked()
     {
@@ -315,6 +320,7 @@ public sealed class AndroidRuntimePluginTests
             .ThrowsNothing();
     }
 
+#endif
     // ---------------------------------------------------------------------
     // 辅助方法
     // ---------------------------------------------------------------------

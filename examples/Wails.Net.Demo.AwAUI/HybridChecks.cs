@@ -18,6 +18,46 @@ internal sealed class HybridChecks(bool smoke)
     internal void CheckNative(AwWindowManager windows, AwWindow window, App app)
     {
         _main = window;
+        // The underlying AwAUI rectangles are logical and cannot be multiplied by an assumed global DPI.
+        foreach (var screen in window.Window.Platform.Screens.All)
+            Console.WriteLine($"[System] AW_SCREEN name={screen.Name} bounds={screen.Bounds} work={screen.WorkingArea} scale={screen.Scaling} primary={screen.IsPrimary}");
+        var screens = app.GetScreens();
+        var primary = app.GetPrimaryScreen();
+        foreach (var screen in screens)
+            Console.WriteLine($"[System] WAILS_SCREEN {screen} physical={screen.PhysicalBounds} work={screen.WorkArea} physicalWork={screen.PhysicalWorkArea}");
+        var worker = Task.Run(app.GetScreens).WaitAsync(TimeSpan.FromSeconds(5)).GetAwaiter().GetResult();
+        if (screens.Length == 0 || primary == null || screens.Count(x => x.IsPrimary) != 1 ||
+            screens.Select(x => x.Id).Distinct().Count() != screens.Length ||
+            screens.Any(x => x.PhysicalWidth <= 0 || x.PhysicalHeight <= 0 || x.ScaleFactor <= 0 ||
+                x.Width != x.Scale(x.PhysicalWidth,true) || x.Height != x.Scale(x.PhysicalHeight,true)) ||
+            !screens.Select(x => (x.Id,x.PhysicalBounds,x.Bounds,x.ScaleFactor)).SequenceEqual(worker.Select(x => (x.Id,x.PhysicalBounds,x.Bounds,x.ScaleFactor))) ||
+            primary.Id != screens.Single(x => x.IsPrimary).Id)
+            throw new InvalidOperationException("屏幕/工作线程物理与逻辑坐标不一致");
+#if WINDOWS
+        var hwnd = window.Window.TryGetPlatformHandle()?.Handle ?? 0;
+        var dpi = AwSystemServices.GetWindowDpi(hwnd);
+        var current = screens.SingleOrDefault(x => x.Id == window.Window.CurrentScreen?.Name);
+        if (hwnd == 0 || dpi == 0 || current == null || Math.Abs(current.ScaleFactor - dpi / 96f) > 0.01f)
+            throw new InvalidOperationException("真实 HWND 的 DPI 和当前屏幕不一致");
+        Console.WriteLine($"[System] HWND_DPI={dpi} current={current.Id}");
+#endif
+        var accent = app.GetAccentColor();
+        var systemDark = app.IsDarkMode();
+        if (accent.Length != 7 || accent[0] != '#' || !accent.Skip(1).All(Uri.IsHexDigit))
+            throw new InvalidOperationException("强调色不是 RGB");
+        app.SetThemeMode(Wails.Net.Application.Options.ThemeMode.Light);
+        if (window.Window.Theme != WindowTheme.Light || app.IsDarkTheme) throw new InvalidOperationException("亮色模式未应用");
+        var secondary = windows.OpenNative("system-theme-probe", new WindowOptions { Title = "Wails-QA-Theme", Size = new Size(220, 120) },
+            _ => new AwAUI.UI.Div { Children = [new AwAUI.UI.Text("Synthetic theme QA")] });
+        if (secondary.Window.Theme != WindowTheme.Light) throw new InvalidOperationException("新窗口未继承应用主题");
+        app.SetThemeMode(Wails.Net.Application.Options.ThemeMode.Dark);
+        if (window.Window.Theme != WindowTheme.Dark || secondary.Window.Theme != WindowTheme.Dark || !app.IsDarkTheme)
+            throw new InvalidOperationException("暗色模式未同步到两个窗口");
+        app.SetThemeMode(Wails.Net.Application.Options.ThemeMode.System);
+        if (window.Window.Theme != WindowTheme.System || secondary.Window.Theme != WindowTheme.System || app.IsDarkTheme != systemDark)
+            throw new InvalidOperationException("系统主题恢复错误");
+        secondary.Window.Close();
+        Console.WriteLine($"[System] PASS: native screen layout, worker same result, HWND={window.Window.TryGetPlatformHandle()?.Handle.ToInt64()}, app theme light/dark/system, dark={systemDark}, accent={accent}");
         Console.WriteLine($"[Hybrid] platform dialogs={window.Window.Platform.Dialogs.IsSupported} files={window.Window.Platform.Files.IsSupported} menu={window.Window.Platform.MenuBar.IsSupported}");
         if (window.Controller != null || windows.Count != 1 || app.NativeIpcTransport?.RegisteredWindowCount != 0)
             Fail("纯自绘窗口不应创建 IPC 端点");
@@ -27,6 +67,31 @@ internal sealed class HybridChecks(bool smoke)
             _stage = SmokeStage.Passed;
             Close();
         }
+    }
+
+    internal void CheckShutdown(AwWindowManager windows, AwWindow window, App app)
+    {
+        _main = window;
+        _windows = windows;
+        try
+        {
+            var platform = windows.Services.GetRequiredService<Wails.Net.Application.Platform.IPlatformApp>();
+            using var started = new ManualResetEventSlim();
+            var task = Task.Run(async () =>
+            {
+                started.Set();
+                return await platform.ShowMessageDialog("Wails-QA-Shutdown", "Synthetic pending dialog", Wails.Net.Application.Dialogs.DialogStyle.Info, []);
+            });
+            if (!started.Wait(TimeSpan.FromSeconds(3))) throw new InvalidOperationException("dialog worker 未启动");
+            Thread.Sleep(200); // intentionally hold the UI dispatcher until Destroy releases the pending caller
+            if (task.IsCompleted) throw new InvalidOperationException("未形成等待中的 UI 对话框");
+            Task.Run(platform.Destroy).WaitAsync(TimeSpan.FromSeconds(5)).GetAwaiter().GetResult();
+            var answer = task.WaitAsync(TimeSpan.FromSeconds(5)).GetAwaiter().GetResult();
+            if (answer != -1) throw new InvalidOperationException($"关闭等待中的对话框应返回取消，而非 {answer}");
+            Console.WriteLine("[System] PASS: shutdown cancels pending dialog caller while UI dispatcher is held");
+            _stage = SmokeStage.Passed;
+        }
+        catch (Exception ex) { Fail(ex.Message); Close(); }
     }
 
     internal async Task CheckPlatformAsync(AwWindowManager windows, AwWindow window, App app)

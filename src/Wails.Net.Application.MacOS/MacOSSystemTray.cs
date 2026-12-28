@@ -44,6 +44,8 @@ public sealed class MacOSSystemTray : ISystemTrayImpl
     /// </summary>
     private AppKit.NSStatusItem? _statusItem;
 
+    internal bool IsVisible => _statusItem?.Visible == true;
+
     /// <summary>
     /// 原生菜单实例（由 MacOSMenu 构建）。
     /// </summary>

@@ -42,6 +42,10 @@ public sealed class WailsWebViewClient : WebViewClient
     /// 对应 Wails v3 Go 版本 WebView 导航完成后的 emit(WindowRuntimeReady) 行为（P0-2 审计项）。
     /// </summary>
     private readonly uint _windowId;
+    private string? _committedDocument;
+
+    // ShouldInterceptRequest 在后台线程执行，不能在此回调中访问 WebView.Url。
+    internal string? CommittedDocument => Volatile.Read(ref _committedDocument);
 
     /// <summary>
     /// 运行时引导协调器（RH-IPC-02）：统一 ready 派发的去重与前置条件。
@@ -158,6 +162,7 @@ public sealed class WailsWebViewClient : WebViewClient
             RequestBody = null,
             WindowId = _windowId,
             WindowName = _windowName,
+            DocumentUrl = request.IsForMainFrame ? null : CommittedDocument,
             Origin = request.RequestHeaders != null && request.RequestHeaders.TryGetValue("Referer", out var referer) ? referer : null,
             Headers = ReadRequestHeaders(request)
         };
@@ -176,28 +181,7 @@ public sealed class WailsWebViewClient : WebViewClient
     /// R2-4：创建或获取当前窗口的 <see cref="WebviewRequestPipeline"/>，懒加载并缓存。
     /// </summary>
     private WebviewRequestPipeline GetOrCreatePipeline()
-    {
-        if (_pipeline is not null)
-        {
-            return _pipeline;
-        }
-        var app = WailsApplication.Get();
-        _pipeline = new WebviewRequestPipeline(
-            ipcHandler: async (body, windowId, _, _) =>
-            {
-                if (app is null) return null;
-                var msg = await app.HandleMessageFromFrontend(body, windowId).ConfigureAwait(false);
-                return (object?)msg;
-            },
-            assetHandler: async (path, windowName, _) =>
-            {
-                if (_assetServer is null) return null;
-                var bytes = await _assetServer.ServeAsync(path, windowName).ConfigureAwait(false);
-                return (byte[]?)bytes;
-            },
-            mimeTypeResolver: path => _assetServer?.GetMimeType(path) ?? "application/octet-stream");
-        return _pipeline;
-    }
+        => _pipeline ??= WebviewRequestPipeline.ForApplication(WailsApplication.Get(), _assetServer);
 
     /// <summary>
     /// 读取 Android WebView 请求头（Java <c>Map&lt;String,String&gt;</c>，绑定为
@@ -232,6 +216,8 @@ public sealed class WailsWebViewClient : WebViewClient
         {
             ["Content-Type"] = response.ContentType
         };
+        if (response.Headers is not null)
+            foreach (var (key, value) in response.Headers) headers[key] = value;
         return new WebResourceResponse(
             response.ContentType,
             "utf-8",
@@ -239,6 +225,21 @@ public sealed class WailsWebViewClient : WebViewClient
             response.StatusText,
             headers,
             stream);
+    }
+
+    /// <inheritdoc />
+    public override void OnPageStarted(WebView? view, string? url, global::Android.Graphics.Bitmap? favicon)
+    {
+        base.OnPageStarted(view, url, favicon);
+        Volatile.Write(ref _committedDocument, null);
+        if (_windowId != 0) WailsApplication.Get()?.BeginWindowNavigation(_windowId);
+    }
+
+    /// <inheritdoc />
+    public override void OnPageCommitVisible(WebView? view, string? url)
+    {
+        base.OnPageCommitVisible(view, url);
+        if (view is not null && url == view.Url) Volatile.Write(ref _committedDocument, url);
     }
 
     /// <summary>

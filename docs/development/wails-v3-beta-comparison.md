@@ -754,9 +754,9 @@ Wails.Net `HelperProcess.cs` 对齐：
 | 默认信号处理器（SIGINT/SIGTERM） | ✅ | ✅ | ✅ | — 移动端不适用 |
 | 隐藏 / 显示应用 | ✅ | ✅ | ✅ | ◐ no-op（由系统管理） |
 | 应用图标 | ✅ | ✅ | ✅ | ❌ 由 `AndroidManifest.xml` 配置 |
-| 关于对话框 | ✅ WinForms | ✅ GTK4 | ✅ AppKit | ✅ AlertDialog |
+| 关于对话框 | ✅ Win32 MessageBox | ✅ GTK4 | ✅ AppKit | ✅ AlertDialog |
 | 应用菜单 | ✅ `Win32Menu` | ✅ `LinuxMenu` | ✅ `MacOSMenu` | — 无应用菜单概念 |
-| 屏幕枚举 | ✅ WinForms Screen | ✅ Gdk.Display | ✅ NSScreen | ✅ DisplayManager |
+| 屏幕枚举 | ✅ Win32 EnumDisplayMonitors | ✅ Gdk.Display | ✅ NSScreen | ✅ DisplayManager |
 | 暗色模式检测 | ✅ 注册表 `AppsUseLightTheme` | ✅ gsettings `color-scheme` | ✅ `NSAppearance` | ✅ `UiMode` |
 | 系统强调色 | ✅ DWM `AccentColor` | ✅ gsettings | ✅ `NSColor.ControlAccent` | ❌ 返回空字符串 |
 | 主题变化事件 | ✅ `PlatformMessageWindow` | ✅ `LinuxSystemEventWatcher` | ✅ NSAppearance KVO | ◐ 事件映射存在，依赖宿主 Activity 触发 |

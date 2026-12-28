@@ -39,7 +39,43 @@ public sealed class NativeIpcTransport : INativeIpcTransport, IAsyncWailsEventLi
     /// 按窗口 ID 索引的平台实现实例。
     /// </summary>
     private readonly ConcurrentDictionary<uint, INativeIpcEndpoint> _windowImpls = new();
+    internal Action? OnReady { get; init; }
     private readonly object _registrationLock = new();
+    private readonly Dictionary<uint, Page> _pages = [];
+
+    private sealed class Page
+    {
+        internal TaskCompletionSource Ready { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal string? Challenge { get; set; }
+        internal bool Started { get; set; }
+    }
+
+    /// <inheritdoc />
+    public Task WaitForIpcReadyAsync(uint windowId, CancellationToken cancellationToken = default)
+    {
+        lock (_registrationLock)
+        {
+            if (!_pages.TryGetValue(windowId, out var page))
+                throw new InvalidOperationException($"窗口 {windowId} 未注册原生 IPC 端点。");
+            return page.Ready.Task.WaitAsync(cancellationToken);
+        }
+    }
+
+    /// <inheritdoc />
+    public void BeginNavigation(uint windowId)
+    {
+        lock (_registrationLock)
+        {
+            if (!_pages.TryGetValue(windowId, out var page)) return;
+            // 首次加载前即可等待，新导航则不能沿用旧页面的应答。
+            if (page.Started || page.Challenge is not null)
+            {
+                page.Ready.TrySetCanceled();
+                _pages[windowId] = page = new Page();
+            }
+            page.Started = true;
+        }
+    }
 
     private sealed class WindowEndpoint(IWebviewWindowImpl window) : INativeIpcEndpoint
     {
@@ -105,6 +141,8 @@ public sealed class NativeIpcTransport : INativeIpcTransport, IAsyncWailsEventLi
             if (_windowImpls.TryGetValue(windowId, out var previous))
                 previous.SetNativeMessageHandler(null);
             _windowImpls[windowId] = endpoint;
+            if (_pages.Remove(windowId, out var old)) old.Ready.TrySetCanceled();
+            _pages[windowId] = new Page();
             try
             {
                 endpoint.SetNativeMessageHandler(message => ProcessIncomingAsync(windowId, endpoint, message));
@@ -112,6 +150,7 @@ public sealed class NativeIpcTransport : INativeIpcTransport, IAsyncWailsEventLi
             catch
             {
                 _windowImpls.TryRemove(windowId, out _);
+                if (_pages.Remove(windowId, out var failed)) failed.Ready.TrySetCanceled();
                 throw;
             }
         }
@@ -122,6 +161,7 @@ public sealed class NativeIpcTransport : INativeIpcTransport, IAsyncWailsEventLi
     {
         lock (_registrationLock)
         {
+            if (_pages.Remove(windowId, out var page)) page.Ready.TrySetCanceled();
             if (_windowImpls.TryRemove(windowId, out var impl)) impl.SetNativeMessageHandler(null);
             _ = _eventQueue.CloseWindowAsync(windowId);
         }
@@ -159,7 +199,32 @@ public sealed class NativeIpcTransport : INativeIpcTransport, IAsyncWailsEventLi
 
     private async Task ProcessIncomingAsync(uint windowId, INativeIpcEndpoint source, string message)
     {
-        if (!_windowImpls.TryGetValue(windowId, out var registered) || !ReferenceEquals(registered, source)) return;
+        if (!_windowImpls.TryGetValue(windowId, out var initial) || !ReferenceEquals(initial, source)) return;
+        // GetURL 可能跨 UI 线程调度，不能在持有注册锁时访问原生控制器。
+        var origin = ResolveOriginFromPlatform(source);
+        Page? page;
+        string? challenge = null;
+        lock (_registrationLock)
+        {
+            if (!_windowImpls.TryGetValue(windowId, out var registered) || !ReferenceEquals(registered, source)
+                || !_pages.TryGetValue(windowId, out page)) return;
+            if (message == """{"type":"ipc.hello"}""")
+            {
+                if (origin is null) return;
+                challenge = page.Challenge ??= $"{{\"type\":\"ipc.challenge\",\"id\":\"{Guid.NewGuid():N}\"}}";
+            }
+            else if (message.StartsWith("{\"type\":\"ipc.challenge\"", StringComparison.Ordinal))
+            {
+                if (message == page.Challenge && origin is not null && page.Ready.TrySetResult())
+                    OnReady?.Invoke();
+                return;
+            }
+        }
+        if (challenge is not null)
+        {
+            await source.PostNativeMessageAsync(challenge);
+            return;
+        }
         var parsed = _processor.ParseMessage(message);
         if (parsed is null)
         {
@@ -172,10 +237,9 @@ public sealed class NativeIpcTransport : INativeIpcTransport, IAsyncWailsEventLi
         // Origin：从平台 impl 的 GetURL() 解析 scheme + authority，
         // 这是 WebView 当前加载页面的真实源；前端无法跨域伪造 WebView 源。
         parsed.WindowId = windowId;
-        var origin = ResolveOriginFromPlatform(source);
-        // 旧平台保留原有回退，新端点必须能提供宿主观测的来源。
+        // 无法观测页面地址时保留空来源，不接受网页自报的权限身份。
         if (origin is null && source is not WindowEndpoint) return;
-        parsed.Origin = origin ?? parsed.Origin;
+        parsed.Origin = origin;
 
         var response = await _processor.ProcessAsync(parsed);
         if (response is null)
@@ -185,8 +249,11 @@ public sealed class NativeIpcTransport : INativeIpcTransport, IAsyncWailsEventLi
 
         // 将响应序列化为 JSON 并通过原生通道回推到前端
         var responseJson = JsonSerializer.Serialize(response, JsonOptions.DefaultSerializerOptions);
-        if (_windowImpls.TryGetValue(windowId, out var current) && ReferenceEquals(current, source))
-            await source.PostNativeMessageAsync(responseJson);
+        lock (_registrationLock)
+        {
+            if (!_pages.TryGetValue(windowId, out var current) || !ReferenceEquals(current, page)) return;
+        }
+        await source.PostNativeMessageAsync(responseJson);
     }
 
     /// <summary>
@@ -291,9 +358,23 @@ public sealed class NativeIpcTransport : INativeIpcTransport, IAsyncWailsEventLi
 
         // 队列等待期间可能发生替换，旧页面的消息不能投递到新页面。
         async ValueTask EnqueueAsync(uint id, INativeIpcEndpoint endpoint)
-            => await _eventQueue.EnqueueAsync(id, () =>
-                _windowImpls.TryGetValue(id, out var current) && ReferenceEquals(current, endpoint)
-                    ? endpoint.PostNativeMessageAsync(json) : Task.CompletedTask).ConfigureAwait(false);
+        {
+            Page? page;
+            lock (_registrationLock)
+            {
+                if (!_windowImpls.TryGetValue(id, out var current) || !ReferenceEquals(current, endpoint)
+                    || !_pages.TryGetValue(id, out page)) return;
+            }
+            await _eventQueue.EnqueueAsync(id, () =>
+            {
+                lock (_registrationLock)
+                {
+                    if (!_pages.TryGetValue(id, out var current) || !ReferenceEquals(current, page))
+                        return Task.CompletedTask;
+                }
+                return endpoint.PostNativeMessageAsync(json);
+            }).ConfigureAwait(false);
+        }
     }
 
     /// <summary>

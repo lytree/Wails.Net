@@ -1,5 +1,5 @@
 /** M3 runtime 变薄：从 @wailsnet/runtime 迁移，按需安装 */
-import { call } from "@wailsnet/runtime";
+import { call, events } from "@wailsnet/runtime";
 import type { Menu } from "@wailsnet/runtime";
 
 /** tray.setIcon 命令参数。 */
@@ -26,7 +26,13 @@ export interface TrayTooltipOptions {
   tooltip: string;
 }
 
+export type TrayEvent = "click" | "rightClick" | "doubleClick" | "rightDoubleClick" | "mouseEnter" | "mouseLeave";
+
 export const tray = {
+  /** 订阅创建此托盘的网页收到的鼠标事件，返回取消订阅函数。 */
+  on: (event: TrayEvent, callback: () => void) => events.on("tray:" + event, callback),
+  /** 使用 Base64 图标创建并显示托盘，销毁后可重新创建。 */
+  create: (opts: Required<TrayIconOptions>) => call<void>("tray.create", [opts]),
   /** 设置当前活动托盘实例的图标。 */
   setIcon: (opts: TrayIconOptions) => call<void>("tray.setIcon", [opts]),
   /** 设置当前活动托盘实例的标签文本。 */

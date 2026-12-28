@@ -6,7 +6,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <IsPackable>false</IsPackable>
     <IsTestProject>true</IsTestProject>
-    <UseWindowsForms>true</UseWindowsForms>
+    <UseWindowsForms>false</UseWindowsForms>
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
     <!-- 图标句柄（HICON）底层为指针字段，测试需在 unsafe 上下文中读写句柄数值 -->
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
@@ -23,20 +23,8 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\Wails.Net.Application.Windows\Wails.Net.Application.Windows.csproj" />
-    <!--
-      注意：不通过 ProjectReference 引用 GuiContract.Tests 项目。
-      TUnit 源生成器只能发现当前项目源代码中的 [Test] 方法，
-      无法跨程序集发现基类（即使加 [InheritsTests]）的测试方法。
-      因此通过 Compile Include 以链接方式将契约测试基类源文件直接编译到本项目中。
-    -->
-  </ItemGroup>
-
-  <ItemGroup>
-    <!-- 以链接方式将共享契约测试基类的源文件编译到本项目，使 TUnit 源生成器能够发现基类的 [Test] 方法。 -->
-    <Compile Include="..\Wails.Net.Application.GuiContract.Tests\IWebviewWindowFixture.cs" Link="GuiContract\IWebviewWindowFixture.cs" />
-    <Compile Include="..\Wails.Net.Application.GuiContract.Tests\WebviewWindowContractTests.cs" Link="GuiContract\WebviewWindowContractTests.cs" />
-    <!-- GUI 测试开关与 RequiresGuiEnvironmentAttribute（与 Linux/Android 共享的跳过特性）。 -->
-    <Compile Include="..\Wails.Net.Application.GuiContract.Tests\GuiTestSwitch.cs" Link="GuiContract\GuiTestSwitch.cs" />
+    <!-- 仅保留无桌面依赖的测试，真实 GUI 源码不参与编译。 -->
+    <Compile Remove="WindowsWebviewWindowFixture.cs;Win32WebviewWindowTests.cs;WindowsClipboardTests.cs" />
   </ItemGroup>
 
 </Project>

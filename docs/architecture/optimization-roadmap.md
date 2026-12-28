@@ -1,5 +1,22 @@
 # Wails.Net 架构优化修改文档
 
+### 2026-12-28 生命周期、模板和插件清单
+
+- [x] §5.3 通过 DI 获取 `IApplicationLifecycleState`。用 `WaitForMilestoneAsync` 等待独立节点，用 `WaitUntilReadyAsync` 等待平台启动和首个可交互界面。纯自绘窗口按注册完成计，Server 模式只等平台。网页需先完成双向握手。Host 最长等待平台 30 秒，失败时终止启动。
+- [x] 原生与 scheme 网页均可调用 `WaitForIpcReadyAsync(windowId, token)`。首次导航前可以开始等待，后续导航或关窗取消旧等待。应用级节点只记录首次完成，无法代替当前页面的就绪状态。旧网页未升级 runtime 时应传入超时令牌。
+- [x] App 模板使用 `Wails.App.Windows`、`Wails.Assets` 和 `Wails.SingleInstance`。打包时根据模板引用生成独立的 `Directory.Packages.props`。调试工具在主窗口发出运行时就绪事件后打开。
+- [x] §6.2 插件编译时收集可静态解析的命令名、权限和 DTO。NuGet 包的 `wails/<TFM>/plugins.manifest.json` 来自程序集常量。运行时导出的 `commands.manifest.json` 保留实际命令和权限，附带 KnownEvents，CLI 生成 `eventNames`、`onEvent` 和命令封装。自定义序列化、循环引用等无法确定的字段使用 `unknown`。
+- [x] §6.4 受限资源授权后支持 HEAD、单区间 GET、206 和 416。单次 Range 最多返回 8 MiB，未携带 Range 的 GET 仍需完整物化。Android 子资源只接受已提交的顶层文档地址，提交前请求可能被拒绝。
+- [x] Windows 原生与 AwAUI 支持 `dialog.pick({ allowFiles: true, allowDirectories: true, canChooseMultiple: true })`。通过两个系统选择器汇总路径，用户可以移除后再确认。允许创建保存目录时另行确认。
+- [ ] 本轮跳过测试。仍需实机验证导航、受限资源、文件框和平台降级。Android API 36、原生 macOS、非 Windows 自绘宿主和实时合成的限制见下文。§6.5 继续按原决策延后。
+
+### 2026-12-28 原生与自绘宿主共用 Web 通讯
+
+- [x] 四平台资源适配器与 Windows AwAUI 网页共用 `WebviewRequestPipeline.ForApplication`。每个 AwAUI 控制器独立绑定 ID、名称和源，处理静态资源、事件载荷与大消息 POST。前端 runtime、模板和静态示例统一使用单次 POST。
+- [x] Windows 两种宿主复用托盘、剪贴板、文件选择器、编辑菜单命令及单实例锁。单实例参数通过限长、仅当前用户可连接的命名管道转交。托盘事件经现有事件总线定向返回创建网页。
+- [x] 平台 GUI 和系统通知用例保留源码并排除编译，保留模拟窗口契约与普通 IPC 事件测试。按用户要求暂停后续测试，本次最终状态仅做构建和静态核对。
+- [ ] 仍需验证真实桌面下的托盘、单实例、文件框、跨源拒绝和导航切换。Android SDK 缺少 API 36 的 android.jar，Windows 上 macOS 仅构建降级分支。实时合成与 Linux/macOS 自绘宿主代码已实现（2026-12-28，构建与交叉构建通过），对应实机/运行时验收待补。
+
 ### 2026-12-27 Windows 可选自绘宿主
 
 详细架构、P0–P2 验收记录及使用边界见 [平台抽象层](platform-abstraction.md#windows-可选自绘宿主awaui)。
@@ -9,8 +26,8 @@
 - [x] Windows 桌面执行 `dotnet run --project examples/Wails.Net.Demo.AwAUI -- --smoke` 验证绑定、事件、缩放、快照与多窗口。追加 `--native` 验证纯自绘窗口的端点数为零。
 - [x] P2-A 同窗多网页：`OpenMultiHybrid`，每个网页使用独立身份、源和端点，创建事务回滚及关闭统一回收，真实双网页 ACK 通过。
 - [x] P2-B 基础原生菜单与系统对话框：真实菜单 HMENU/WM_COMMAND、复选回调、清空移除；真实消息确认、合成文件选择、多选/保存取消均通过。未支持的角色、消息框组合和扩展文件选项见平台能力表。
-- [ ] P3 实时合成：AwAUI 0.3.25 Windows 后端仅暴露原生窗口句柄和快照 API，缺少 CompositionController/共享纹理及输入契约；`LiveWebViewComposition=false`，不可将快照冒称实时。待上游/独立后端能力实现并验收。
-- [ ] P3 扩展平台契约：自绘宿主完整系统角色、初始目录等文件框参数、屏幕/主题/单实例与其他平台适配；默认 SDK 路径保持不变。
+- [x] P3 实时合成（代码实现完成，运行时测试按本轮要求跳过）：新增独立后端 `DCompLiveWebViewBackend`（AwAUI 升级至 0.3.28），基于 WebView2 `CompositionController` 与 DirectComposition 视觉树（`IDCompositionDevice`/`IDCompositionVisual`/`IDCompositionRectangleClip`）实时渲染，不走上游默认子窗口 WebView 位图叠加，也不以连续截图冒充实时。支持窗口内多网页视觉树叠放、半透明网页背景、DPI `RasterizationScale`、祖先裁剪交集、鼠标（含滚轮/横向滚轮/捕获/悬停离开）/光标/焦点转发，以及自定义协议资源请求与桥消息；模态 `OverlayRoot` 遮挡在默认 `AutoFreezeOnOverlay=true` 下沿用既有快照承接以维持模态在网页之上，浮层关闭即恢复实时视觉（非重叠区域或 `AutoFreezeOnOverlay=false` 时网页持续实时渲染）。Windows 默认开启（`WebViewOverlayMode="live"`、`LiveWebViewComposition=true`），可用 `AWAUI_LIVE_COMPOSITION=0` 切回快照回退并如实报告 `false`。实机半透明叠层、输入命中、DPI、多网页、设备丢失和资源释放验收待运行。
+- [x] P3 扩展平台契约（Linux/macOS 自绘宿主代码实现完成，实机测试按本轮要求跳过）：保留 Windows 屏幕、主题、单实例、托盘、常用编辑角色、文件初始目录和文件目录混选；`Wails.Net.Application.AwAUI` 新增 `net10.0` 跨平台目标（不引用 `Wails.Net.Application.Windows` 与 WebView2），运行时显式 `DesktopPlatform.Register`（规避元包 ModuleInitializer 跨 OS 冲突）支持 Win32、Wayland/X11/Framebuffer、macOS AppKit 后端与对应渲染器；混合窗口经 `AwAUI.WebView.Desktop` 使用 WKWebView/WebKitGTK。非 Windows 接入 AwAUI 平台服务：屏幕与缩放、暗色/强调色/主题、文件框（`StorageProvider`，不支持原生文件目录混选）、剪贴板（UI Dispatcher 线程调度）、托盘（`TrayIcon`）与纯 BCL 单实例锁；非 Windows 标志如实返回 `WebViewOverlayMode="native-overlay"`、`LiveWebViewComposition=false`。Linux/macOS 实机自绘、WebKitGTK/WKWebView 与系统服务尚待实机验收。
 - [x] 本轮全量 Application 1791/1791、SourceGenerators 25/25、Win32 窗口 GUI 定向 17/17，Windows x64 混合、纯自绘、原生平台服务验收通过；传统 Windows/Linux Binding Release 无 AwAUI。Windows 默认全套有 1 项系统剪贴板异常（112 通过、133 跳过），不宣称全绿；未提交推送或发布。
 
 ### 2026-12-19 实施跟踪
@@ -184,7 +201,7 @@ P0 批次已随提交 `6ad3d2d`（2026-08-10）落地，状态如下：
 
 **本轮部分完成 / 遗留（需后续批次）：**
 
-- OPT-RUNTIME-002 已接入四平台 `WindowRuntimeReady`。Android 通过 `WailsWebViewClient.OnPageFinished` 通知导航完成。独立的 IPC 就绪等待仍待补充。
+- OPT-RUNTIME-002 已接入四平台 `WindowRuntimeReady`。支持原生消息端点的宿主可另行调用 `Application.WaitForIpcReadyAsync(windowId, token)` 等待双向握手。
 - ✅ OPT-IPC-003 剩余项已关闭：`HttpTransport` 不再"待接入 fallback 链"，而是按决策 (a) 删除；默认策略 `CreateFallbackTransports` 保留为空列表，链路本身（Run 启动 / 关闭逆序停止）仍供自定义策略使用。
 - ⚠️ OPT-RUNTIME-001 `Application` 职责拆分（2026-11-16：协调器化 + partial 拆分落地，主文件 1738 → 775 行，见加固计划 §4.2）、OPT-PLUGIN-001~003 插件资产/清单、OPT-SEC-005 asset protocol scope、OPT-RUNTIME-003 Channels 加密层（协议层已落地，加密有意延后）、OPT-TEST-001~003 测试补齐：部分落地，列入后续批次。
 
@@ -796,7 +813,20 @@ capability 文件仅启动期加载（`CapabilityFileLoader.cs:36-69` 目录扫�
 
 #### 现状
 
-2026-12-12 已支持 `Assets.PublishedFiles` 精确映射和 `convertFileSrc(alias)`。文件通过同源 `/__wails_assets/` 路由提供。宿主配置对全部窗口生效，按窗口与 capability 的范围控制仍待实现。
+应用级 `Assets.PublishedFiles` 继续对所有窗口发布。受限文件单独配置 `Assets.ScopedFiles`，两个集合不得使用相同别名。受限文件应存放在静态资源根目录之外，避免另一个公开 URL 直接暴露文件。以下片段放在 `Wails.Assets` 下。
+
+```json
+{
+  "ScopedFiles": {
+    "report.pdf": {
+      "Path": "private/report.pdf",
+      "Permission": "asset:allow-read-report"
+    }
+  }
+}
+```
+
+启用权限检查，在目标窗口的 capability 文件中授予 `asset:allow-read-report`，前端仍用 `convertFileSrc("report.pdf")`。管线核对窗口注册表、宿主观测的本地源和权限，已有 Scope 时再检查文件绝对路径。未授权返回 403。普通 HTTP、缺少可信页面地址的适配器和无窗口身份的全局处理器无法读取这些文件。
 
 #### 修改建议
 
@@ -971,7 +1001,7 @@ capability 文件仅启动期加载（`CapabilityFileLoader.cs:36-69` 目录扫�
 完成全部优化后，项目应满足：
 
 - [x] `docs/fusion-strategy-comparison.md` 与 2026-08-10 基线一致；后续变更以文首跟踪为准。
-- [ ] 模板项目使用推荐配置结构。
+- [x] 模板项目使用推荐配置结构。
 - [x] 核心 Options 在启动期校验。（2026-08-10）
 - [x] IPC fallback 默认要求 Origin 校验和 handshake token。（2026-08-10）
 - [x] 权限系统支持 strict 模式。（2026-08-10）
@@ -979,13 +1009,13 @@ capability 文件仅启动期加载（`CapabilityFileLoader.cs:36-69` 目录扫�
 - [x] 模板/示例默认 Strict + capabilities 示例 + CSP（§4.6，2026-08-15）。
 - [x] capability 文件在构建期校验（§5.6，2026-08-15：`wails-net check` + build 前置）
 - [x] 事件支持通配符订阅与跨窗口定向（§5.5，2026-08-15：后端 + 前端）
-- [ ] Host/UI/Window/IPC ready 状态明确可等待。平台启动可等待，四平台已接入窗口事件，独立 IPC 等待待补。
-- [ ] 资源访问已支持应用级精确别名，按窗口和 capability 限制仍待补充。
+- [x] 平台启动、原生和纯 scheme 传输的双向握手可等待。
+- [ ] 受限文件已按窗口、原点和 capability 校验，待原生平台联调和跨窗口拒绝回归。
 - [x] 插件可通过 `IPlugin.FrontendAssets` 声明资源并由 AssetServer 承载。
-- [ ] 命令清单已保留插件归属、参数、权限及基础返回类型。复杂 DTO 和事件生成仍待补充。
+- [x] 命令清单提供插件归属、参数、权限、返回类型、常见嵌套 DTO 和 KnownEvents。
 - [x] `Application` 的事件分发方法已拆分到 `Application.Events.cs`。
 - [ ] 源生成器、前端 runtime、安全拒绝路径和 IPC 全链路有测试覆盖。已有 `Wails.Net.SourceGenerators.Tests` 和 `test-frontend` 作业，全链路覆盖仍需核对。
-- [ ] 继续核对 §6.6 剩余项。`HttpTransport` 已删除，`Routes/` 已承载插件和本地文件路由。
+- [x] §6.6 已核对。旧拖放开关、退出信号和 `HttpTransport` 已移除，log 前端已有实现，`Routes/` 承载插件和本地文件路由。
 
 ---
 
@@ -1003,7 +1033,7 @@ capability 文件仅启动期加载（`CapabilityFileLoader.cs:36-69` 目录扫�
 | OPT-SEC-002 | `Capability.platforms`（✅ 2026-08-10） |
 | OPT-SEC-003 | 安全模板与迁移指南（✅ 2026-08-15，见 §4.6 清单全部完成） |
 | OPT-SEC-004 | capability 构建期校验（✅ 2026-08-15：`wails-net check` + build 前置校验） |
-| OPT-SEC-005 | `convertFileSrc` 接入明确发布的文件别名，按窗口授权待补 |
+| OPT-SEC-005 | `convertFileSrc` 支持公开及受限别名，授权规则见 §6.4 |
 | OPT-SEC-006 | CSP 模板默认启用（✅ 2026-08-15，并入 OPT-SEC-003） |
 | OPT-EVENT-001 | 事件通配符订阅（✅ 2026-08-15，后端 + 前端） |
 | OPT-EVENT-002 | 跨窗口定向事件（✅ 2026-08-15，后端 + 前端 + 传输层过滤） |
@@ -1029,3 +1059,21 @@ Wails.Net 当前架构方向已经清晰：以 ASP.NET Core 的 Host/DI/Config/L
 - Security/Plugin 层：更默认安全、更可安装、更少手写漂移。
 
 按本文档路线推进后，项目可以在保持 Wails 风格易用性的同时，获得 ASP.NET Core 生态级别的工程治理能力，以及默认安全边界（最小权限姿态）。
+
+
+### 2026-12-27 P3 可选自绘宿主实机增量
+
+已完成 Windows 屏幕原生查询、系统暗色/强调色、应用级 Light/Dark/System 模式、新窗口继承与退出待处理对话框取消；AwAUI Native/Shutdown/Hybrid 真实 smoke 已通过（隐藏启动 Resize 失败、正常可见入口重跑通过）。默认 WebView 平台不改，仅复用已有 CsWin32 生成器私有构建依赖、无新运行时依赖。P3 实时合成仍需 AwAUI Windows 后端公开非快照 composition surface 和输入/GPU同步；LiveWebViewComposition=false，未冒称完成多平台或剩余全部架构项。详见 platform-abstraction.md。另：macOS 资源修复 b9a0dd1 已推送，CI #156 / NativeAOT #99 独立监控；P3 此轮新文件暂本地不自动提交。
+
+全量 Application 1793/1793、SourceGenerators 25/25，默认 Windows/Linux Binding 无 AwAUI 依赖且编译零警告错误。重新核实 OPT-RUNTIME-002：现有 Host PlatformStarted 和四平台 WindowRuntimeReady 不等价于每窗口 IPC 真正可用，仍需独立等待和导航代次/关闭状态；OPT-SEC-005：DesktopApplicationBuilder 调用 AssetRoutes.MapFile 是显式发布全局别名，目前无窗口权限绑定，需按可信窗口身份及原点实施授权后再验，不能将现有全局别名称为完成。
+
+### 2026-12-28 AwAUI 实时合成与跨平台自绘宿主代码增量
+
+按用户指令优先完成 P3 实时合成与非 Windows 自绘宿主，并按要求**跳过测试与运行时冒烟**。本轮变更：
+- AwAUI 依赖由 `0.3.25` 升级至 `0.3.28`；新增编译期私有包 `Microsoft.Net.Compilers.Toolset 5.12.0`（AwAUI 0.3.28 的分析器针对 Roslyn 5.12 构建，不影响消费者编译器）。
+- `Wails.Net.Application.AwAUI` 改为多目标 `net10.0`（纯跨平台自绘与平台服务，不引用 `Wails.Net.Application.Windows` 与 WebView2）+ `net10.0-windows10.0.19041.0`（保留 Windows 原生托盘/剪贴板/屏幕/文件框并新增 DComp 实时合成后端 `DCompLiveWebViewBackend`）。双目标 csproj 需显式清空 `Directory.Build.props` 的默认 `TargetFramework` 才能并行多目标编译。
+- 实时合成视觉层：`CreateCoreWebView2CompositionControllerAsync` + 窗口级 `DCompLiveSession`（`IDCompositionDevice`/`IDCompositionTarget`/`IDCompositionVisual` 原始 vtable 调用，无反射）；辅助 0×0 STATIC 槽位 HWND 让 AwAUI 槽位管线继续计算几何、DPI、裁剪和焦点，但子类化后背景与 WM_PAINT 完全透明不绘制像素；输入由会话级 WndProc 路由 `SendMouseInput` 到命中的最上层视觉。
+- 演示工程 `Wails.Net.Demo.AwAUI` 多目标支持 `net10.0`（Linux/macOS 自绘运行）与 Windows TFM（`PlatformTarget=x64` 自动复制 x64 `WebView2Loader.dll`）。
+- 已执行验证：`Wails.Net.Application.AwAUI` 双 TFM 构建（0 警告 0 错误）、`linux-x64` / `osx-arm64` 库与 Demo 交叉构建（0 警告 0 错误）、NuGet 打包（`lib/net10.0`、`lib/net10.0-windows10.0.19041` 与 `buildTransitive` 齐备，nuspec 非 Windows 组不依赖 `Wails.Net.Application.Windows` 或 `Microsoft.Web.WebView2`）。
+- 仍需说明的边界：nuspec 依赖统一带 `exclude="Build,Analyzers"` 是仓库现有 NuGet 打包默认行为；若消费者通过纯 NuGet 包引用且未引入 `Wails.Net.Application.Windows` 的 WebView2 资产流，Windows 实时模式的 `Microsoft.Web.WebView2` 引用与加载器需由宿主项目或 Bundle 包按现有约定补齐（仓库内源码引用路径已验证完整）。
+- 未执行/未完成：所有单元测试、`--smoke`/`--platform-smoke` 运行时冒烟、Windows 实机实时合成画面与输入命中验收，以及 Linux/macOS 实机自绘与 WebKitGTK/WKWebView 验收。§6.5 Channels 加密继续按既定决策延后；测试补充类条目因本轮跳过测试而未做。

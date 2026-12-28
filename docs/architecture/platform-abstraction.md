@@ -208,13 +208,13 @@ public static bool IsServerMode()
 
 ### WindowsPlatformApp — WebView2 + Win32 API
 
-[WindowsPlatformApp.cs](../../src/Wails.Net.Application.Windows/WindowsPlatformApp.cs) 是 Windows 平台的 `IPlatformApp` 实现，整合了 Win32 API、WinForms 对话框与系统注册表查询。关键实现：
+[WindowsPlatformApp.cs](../../src/Wails.Net.Application.Windows/WindowsPlatformApp.cs) 是 Windows 平台的 `IPlatformApp` 实现，整合 Win32/COM（CsWin32）对话框、消息框、显示器枚举与系统注册表查询，不依赖 WinForms 或 Windows Desktop 运行时。关键实现：
 
 - **主循环**：标准 Win32 消息循环 `GetMessage → TranslateMessage → DispatchMessage`，并在循环中处理线程级热键（`hwnd == NULL` 的 `WM_HOTKEY`）。
 - **DPI 感知**：构造时优先调用 `SetProcessDpiAwarenessContext(Per-Monitor V2)`，失败时回退到 `SetProcessDPIAware`。
 - **暗色模式**：通过 `HKCU\...\Themes\Personalize` 读取 `AppsUseLightTheme`，并通过 `DwmSetWindowAttribute(DwmwaUseImmersiveDarkMode = 20)` 应用到窗口标题栏。
 - **强调色**：通过 `HKCU\Software\Microsoft\Windows\DWM` 读取 `AccentColor`（0xAARRGGBB）转换为 `#RRGGBB`。
-- **对话框**：复用 WinForms 的 `MessageBox`、`OpenFileDialog`、`SaveFileDialog`，将 `DialogResult` 映射回按钮索引。
+- **对话框**：基于 CsWin32 直接调用 Win32 `MessageBoxW` 与 COM `IFileOpenDialog`/`IFileSaveDialog`/`IShellItem`（TaskDialogIndirect 优先用于自定义按钮询问框），将标准返回 ID 映射回按钮索引。
 - **单实例锁**：通过 `CreateMutex` 命名互斥体实现；新实例通过 `PostMessage(WM_APP+1)` 通知已运行实例，命令行参数序列化为 JSON 写入临时文件由已运行实例读取。
 - **主线程分发**：`ConcurrentQueue<Action>` + `PostMessage(WM_APP+2)`，WndProc 收到消息后排空队列。
 
@@ -530,16 +530,20 @@ AGENTS.md §7.4 明确禁止 `PInvoke.*` 包。CsWin32 是其官方继任者，�
 
 P2 新增 `OpenMultiHybrid(name, options, views, content)`，同一物理窗口可承载多个独立 WebView。首个网页名必须等于物理窗口名，所有网页名称为全局唯一小写 DNS 主机名；每个网页拥有独立 Wails ID、`app://网页名/入口` 源、控制器及 IPC 端点。原 `OpenHybrid`、`AwWindow.Id/Controller/Source` 保持单网页兼容，`AwWindow.Views` 提供只读端点列表。纯自绘窗口不注册网页端点。任一注册失败回滚已分配的其他端点；物理窗口关闭，或通过核心关闭其任一逻辑 ID 时，回收全部端点及窗口。定向事件必须使用具体网页 ID，活动物理窗口返回首个 ID；不是以一个 ID 混发到多个网页。入口必须为本地相对路径，页面导航限制在入口地址、宿主校验来源。所有窗口及菜单操作在 UI STA 调度执行。
 
-平台服务通过 AwAUI 0.3.25 的 `Platform.MenuBar`、`Platform.Dialogs`、`Platform.Files` 适配到既有 Wails `SetApplicationMenu` / `DialogManager`，不增加 WinForms 或默认 SDK 依赖。
+AwAUI 0.3.28 负责消息循环、菜单与消息框。可选 AwAUI 模块多目标为 `net10.0`（Linux/macOS 自绘宿主）与 `net10.0-windows10.0.19041.0`（Windows 自绘宿主）：Windows 腿复用 Win32 原生文件选择（`IFileOpenDialog`/`IFileSaveDialog`）与纯 Win32 剪贴板、托盘及单实例实现，并提供 DComp 实时合成后端；非 Windows 腿仅依赖 `Wails.Net.Application` 与跨平台 AwAUI 后端包（不引用 `Wails.Net.Application.Windows` 或 WebView2），文件选择/剪贴板/托盘/主题/屏幕/强调色走 AwAUI 平台服务，单实例复用纯 BCL 命名管道与 Mutex 实现。默认 SDK 不引入 AwAUI。应用显式注入的管理器优先于平台默认值。
+
+每个网页控制器在导航前绑定独立的资源处理器。普通消息经 `NativeIpcTransport` 收发，超过原生通道限制的消息经同源 `POST /wails/message` 进入共享请求管线。等待网页就绪时使用 `await app.WaitForIpcReadyAsync(view.Id, token)`，建议为旧前端配置超时。导航、端点替换或关闭会使旧等待失效。纯自绘窗口没有 IPC 端点。
+
+启用 `TrayPlugin` 后为允许管理托盘的窗口授予 `tray:allow-set`。`@wailsnet/plugin-tray` 的 `tray.create({ iconData })` 接受 Base64 图标，Windows 支持 PNG 和 ICO。应用只持有一个活动插件托盘，重复创建前调用 `tray.destroy()`。用 `tray.on("click", callback)` 订阅创建网页的点击事件，返回值可取消订阅。由 C# 创建时，使用 `desktopApp.Services.GetRequiredService<TrayHolder>().ActiveTray` 关联插件，并直接订阅原生事件。
 
 | 服务 | 当前支持 | 边界 |
 |---|---|---|
-| 原生应用菜单 | 嵌套菜单、分隔符、禁用/选中、回调上下文、菜单清空/移除、最小化/最大化/全屏/关闭/退出/关于 | 编辑角色和未实现角色禁用；不宣称已支持菜单位图、全局快捷键和全部角色 |
+| 原生应用菜单 | 嵌套、分隔、选中、回调、清空、窗口管理与编辑角色 | 编辑命令仅发给有焦点的网页，受浏览器编辑权限限制。纯自绘窗口禁用网页编辑角色 |
 | 原生消息框 | 系统本地化确定/取消、是/否、是/否/取消，明确取消回调、无宿主或退出返回未选择 | 任意自定义按钮标签、非首位默认按钮等不可表达的组合显式拒绝，不冒充确认 |
-| 原生文件框 | 单文件、多文件、保存路径、单目录、过滤器、默认保存文件名、取消返回 null；工作线程请求到 STA | AwAUI 0.3.25 的 FilePickerOptions 未公开独立初始目录、隐藏文件和创建目录开关；目录多选/文件目录同时选择未实现 |
-| WebView 叠层 | 不重叠视图实时呈现、浮层遮挡时沿用快照冻结/恢复 | 不支持实时透明纹理混合与原生 HWND 的任意 Z-order 穿插 |
+| 原生文件框 | Windows 文件与目录单选、多选或混选，保存路径、初始目录、隐藏文件、过滤器与默认文件名；Linux/macOS 通过 AwAUI `StorageProvider` 提供文件/目录选择与保存，取消返回 null | 非 Windows 不支持文件与目录原生混选（默认按文件多选处理）；混选汇总策略与 `CreateDirectories` 由平台侧决定 |
+| WebView 叠层 | Windows 实时模式（默认）由 `DCompLiveWebViewBackend` 经 WebView2 CompositionController 与 DComp 视觉树实时呈现；多 WebView 在窗口 DComp 根视觉下叠放。浮层遮挡按 `AutoFreezeOnOverlay` 处理：默认 `true` 时遮挡期间由 AwAUI 快照承接画面并隐藏 DComp 视觉，关闭浮层恢复实时视觉；非 Windows 使用原生叠加 | 外部 DComp 目标层叠在 AwAUI 自绘窗口主画布之上，因此当自绘模态遮罩必须与遮挡区实时画面同时混合显示时仍需启用快照承接（`AutoFreezeOnOverlay=true`）；不支持将网页画面作为 AwAUI 内部纹理任意穿插在自绘元素层级之间 |
 
-`GetFlags` 明确返回 `Platform=windows`、`WindowHost=awaui`、`MultipleWebViews=true`、`WebViewOverlayMode=snapshot`、`LiveWebViewComposition=false`；调用方不得将快照视为实时合成。
+`GetFlags` 中 `WindowHost=awaui`、`MultipleWebViews=true` 固定返回。Windows 实时模式默认返回 `Platform="windows"`、`WebViewOverlayMode="live"`、`LiveWebViewComposition=true`；设置环境变量 `AWAUI_LIVE_COMPOSITION=0` 可回退原生叠加路径（`WebViewOverlayMode="snapshot"`、`LiveWebViewComposition=false`）。Linux/macOS 返回 `Platform="linux"|"macos"`、`WebViewOverlayMode="native-overlay"`、`LiveWebViewComposition=false`，调用方不得把原生叠加或快照当作实时 DComp 合成。
 
 ### 实施进度
 
@@ -549,7 +553,7 @@ P2 新增 `OpenMultiHybrid(name, options, views, content)`，同一物理窗口�
 | P1 | 已完成 | 提取可选 NuGet 模块、统一窗口 ID、独立 IPC 端点、窗口级取消隔离、关闭回收及回归测试 |
 | P2-A | 已完成并实测 | 同窗双网页定向 ACK、全局名称冲突和非法入口回滚、关闭全回收 |
 | P2-B | 已完成基础原生集成并实测 | 真实 HMENU 及 WM_COMMAND、选中回调、清空移除，消息确认、合成文件选择、多选和保存取消 |
-| P3 | 依赖能力缺口 | 真正实时图层合成、完整原生菜单角色及文件框扩展选项；其他平台未适配 |
+| P3 | 系统服务安全片完成；依赖能力缺口仍在 | Windows物理/DIP屏幕、应用级主题及关闭待处理对话框；真正实时合成、完整菜单/文件框及其他平台仍未完成 |
 
 P1 同时修复启动就绪信号竞态、事件回调中退订导致的集合修改、多行字符串生成转义及 WebView2 初始化期间关闭的异常。实现及测试以 [混合示例](../../examples/Wails.Net.Demo.AwAUI/Program.cs) 和上述源码为准。
 
@@ -574,7 +578,11 @@ dotnet run --project examples/Wails.Net.Demo.AwAUI -- --platform-smoke
 
 验收入口等待 Wails-QA-Menu 中的 Wails-QA-Check（勾选）；确认 Wails-QA-Message，打开名为 Wails-QA-pick.txt 的临时合成文件，然后取消多选和保存。该入口仅测试，不能用于生产业务数据。
 
-**实时合成的明确阻塞：** 已检查实际安装 AwAUI 0.3.25 的 `WebViewController.CurrentHandle`、`NativeViewSlot`、`CaptureSnapshotAsync`、`SuspendToSnapshotAsync`、`ResumeFromSnapshot` 与 `AutoFreezeOnOverlay` API。现有 Windows 后端返回原生子窗口句柄，没有向 Wails.Net 暴露 WebView2 CompositionController/共享合成纹理、输入转发和 GPU 同步协议。不能以连续截屏或禁用冻结冒充实时合成，否则会丢失输入、遮挡正确性和性能保证。保持现有快照路径并显式声明不支持，后续需在 AwAUI 后端实现/开放真正的 composition surface，独立验证半透明叠层、输入命中、DPI、多网页、设备丢失和资源释放，再开启实时能力。当前仅验证 Windows x64，纯自绘仍随可选模块引入 WebView 依赖；非 Windows 自绘宿主、桌面完整系统能力（如单实例、屏幕、剪贴板、托盘与原生主题）不是本模块已完成的承诺。
+**实时合成与跨平台自绘实现（2026-12-28）：** 上游 AwAUI 0.3.28 仍未提供公共 `CompositionController`/共享纹理入口，因此本模块实现了独立 Windows 后端 `DCompLiveWebViewBackend`（通过 `UseWebView` 的 `CustomBackend` 注入 `WebViewRegistry`），并在 Windows 默认启用：
+- **合成面**：每个网页调用 `CoreWebView2Environment.CreateCoreWebView2CompositionControllerAsync`，将其 `RootVisualTarget` 绑定到本模块在窗口 `IDCompositionTarget`/`RootVisual` 下创建的独立 `IDCompositionVisual`；不使用上游子窗口 WebView 渲染区域，也不以连续截图冒充实时画面。网页背景支持 alpha（`SetBackgroundColor`），可由 DWM 直接进行半透明混合。
+- **布局、DPI 与裁剪**：实例提供一个 0×0 STATIC 辅助 HWND 作为 `NativeViewHandle`，AwAUI 的 `NativeViewHostElement`/`Win32NativeViewSlot` 照常按布局计算 `NativeViewLayout` 并同步裁剪容器与辅助 HWND 几何、可见性；`DCompLiveSession` 在窗口绘制/移动/尺寸/显隐/DPI 变更时读取这些几何，按物理像素设置 DComp 视觉 `OffsetX/Y`、`IDCompositionRectangleClip`（祖先溢出裁剪交集）和控制器 `Bounds`（`UseRawPixels`）与 `RasterizationScale`。
+- **子窗口空气域与输入**：裁剪容器与辅助 HWND 通过 WndProc 子类化拦截 `WM_ERASEBKGND`/`WM_PAINT` 做到零绘制透明；鼠标移动、按键、滚轮/横向滚轮经会话统一命中测试（可见 DComp 矩形，多网页按叠放顺序）转发给 `SendMouseInput`，并处理捕获、悬停离开、`CursorChanged` 光标与 `SetFocus`→`MoveFocus` 焦点交接。
+- **叠层边界与验收状态**：由于 AwAUI 主窗口自绘像素位于外部 DComp 目标之下，模态 `OverlayRoot` 若要显示在遮挡区网页之上，默认仍由 `AutoFreezeOnOverlay` 走既有快照承接（此时 DComp 视觉脱离根树，不做连续截图）；纯自绘弹窗在不与网页矩形重叠、或显式关闭 `AutoFreezeOnOverlay` 时，网页保持实时渲染。代码已通过双 TFM 构建与 Linux/macOS 交叉构建、NuGet 打包检查；**测试与运行时冒烟按要求未运行**，半透明叠层观感、输入命中、混合 DPI、多网页、设备丢失恢复和资源释放仍需实机验收。非 Windows 自绘宿主（Linux Wayland/X11/Framebuffer 与 macOS AppKit）及 AwAUI 平台系统服务已接入 `net10.0` 腿，同样待对应系统实机验收。
 
 ## 小结
 
@@ -585,3 +593,14 @@ Wails.Net 平台抽象层通过**接口分层 + 委托工厂 + 托管封装**三
 - **实现层**：Windows（CsWin32 + WebView2）、Linux（GirCore + GTK4 + WebKitGTK）、macOS（AppKit + WKWebView）、Android（原生 WebView）、Server（no-op 桩）五套实现各自独立，互不引用。
 
 Server 模式作为降级路径，保证应用在无 GUI 环境下仍能运行核心能力，是 CI/CD 与容器化部署的关键支撑。`IWebView` 接口进一步抽象 WebView 本身，为未来扩展场景（如嵌入式 WebView、无窗口 WebView）预留了空间。
+
+
+### 2026-12-27 P3 Windows 原生系统服务安全片
+
+- AwAUI 可选宿主不再对屏幕、暗色和强调色返回固定空值。AwAUI 的 Screen.Bounds 是逻辑像素，不能用它推断真实物理原点；通过仓库已有的 CsWin32（PrivateAssets=all，无新增运行时依赖）在临时 per-monitor V2 线程 DPI 上下文读取原生 Win32 显示器边界、工作区和每屏有效 DPI，结束恢复原上下文。Wails ScreenManager 负责原有 Chromium 风格布局和舍入策略；断开布局边的屏幕保留原生原点并自身缩放。每次读取刷新，不修改系统 DPI、不缓存可变 Screen 给调用方。主屏唯一，枚举异常返空而非伪造。旋转暂仍为0。
+- 系统暗色只读 Windows AppsUseLightTheme；强调色使用 DwmGetColorizationColor 的 ARGB 转 #RRGGBB（参照 [Win32 原生接口](https://learn.microsoft.com/windows/win32/api/dwmapi/nf-dwmapi-dwmgetcolorizationcolor)），保留普通 Windows 原实现。SetThemeMode 通过 STA 应用所有自绘/混合窗口，新窗口继承明确的应用模式；未发生明确应用覆盖时保留 WindowOptions 的原生选择。不修改用户 Windows 主题。系统主题事件桥接/非Windows仍待。
+- Destroy 在请求 dispatcher 关闭前取消对话框等待。仅新增明确的待处理请求取消保证：--shutdown-smoke 在真实 UI dispatcher 被测试短暂占用时，工作线程待打开的合成消息框获得取消 -1，主循环结束、IPC=0，退出0。尚未证明已经显示的原生模态会被自动关闭或完整异步平台关闭语义。
+- 实机 Windows 两屏：主屏物理 (0,0) 2560×1600、逻辑1707×1067；副屏物理(-3840,0) 3840×2160、逻辑(-2560,0) 2560×1440；两屏真实有效 DPI144/1.5，工作区物理顶部48对应逻辑32，实际主 HWND 的 GetDpiForWindow=144、主屏及工作线程结果一致。两真实窗口 Light→Dark→System、后创建窗口状态继承通过；OS暗色 true、实际强调色 #006FC4，0警告/错误。真实默认可见 --smoke 通过 952→752 viewport、快照恢复、3窗口3端点、同窗两定向ACK及回滚/关闭；隐藏启动第一次 Resize 超时，改按真实可见窗口入口重跑通过，不冒称隐藏运行通过。--native --smoke 与 --shutdown-smoke 均退出0。
+- 实时合成已通过自研 `DCompLiveWebViewBackend`（WebView2 CompositionController + DirectComposition 视觉树）在代码层接入，Windows 实时模式下 `LiveWebViewComposition=true`；非 Windows 仍为原生叠加并如实声明 `LiveWebViewComposition=false`。因本轮跳过测试与实机冒烟，混合不同 DPI 比例、旋转/热插拔、半透明叠层、多网页命中与设备丢失、Linux/macOS 实机系统服务和每窗口资产授权仍未验证。
+
+全量回归：Application TUnit 1793/1793、SourceGenerators 25/25，Windows/Linux TFM 默认 Binding Release 均零警告/错误，默认依赖图没有 AwAUI。独立 Demo 作为现有可选模块验收入口。

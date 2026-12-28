@@ -45,6 +45,21 @@
       <CopyToOutputDirectory>Never</CopyToOutputDirectory>
     </Content>
     <None Include="README.md" Pack="true" PackagePath="\" />
+    <Content Include="$(IntermediateOutputPath)Directory.Packages.props" Pack="true" PackagePath="content/App/" />
   </ItemGroup>
+
+  <!-- 模板脱离仓库后不再继承根目录的 CPM，按本次发布版本写入实际引用的包。 -->
+  <Target Name="GenerateTemplatePackageVersions" BeforeTargets="_GetPackageFiles">
+    <XmlPeek XmlInputPath="content/App/Company.AppName.csproj" Query="/Project/ItemGroup/PackageReference/@Include">
+      <Output TaskParameter="Result" ItemName="TemplatePackage" />
+    </XmlPeek>
+    <ItemGroup>
+      <TemplatePropsLine Include="&lt;Project&gt;&lt;PropertyGroup&gt;&lt;ManagePackageVersionsCentrally&gt;true&lt;/ManagePackageVersionsCentrally&gt;&lt;/PropertyGroup&gt;&lt;ItemGroup&gt;" />
+      <TemplatePropsLine Include="&lt;PackageVersion Include=&quot;%(TemplatePackage.Identity)&quot; Version=&quot;$(PackageVersion)&quot; /&gt;" />
+      <TemplatePropsLine Include="&lt;/ItemGroup&gt;&lt;/Project&gt;" />
+    </ItemGroup>
+    <WriteLinesToFile File="$(IntermediateOutputPath)Directory.Packages.props" Lines="@(TemplatePropsLine)"
+                      Overwrite="true" WriteOnlyWhenDifferent="true" Encoding="UTF-8" />
+  </Target>
 
 </Project>

@@ -588,7 +588,7 @@ public sealed partial class Win32WebviewWindow
                 RequestBodyBytes = requestBody,
                 WindowId = _id,
                 WindowName = _options.Name,
-                Origin = null /* TODO: extract from Referer header */,
+                DocumentUrl = GetURL(),
                 Headers = headers
             };
 
@@ -722,26 +722,7 @@ public sealed partial class Win32WebviewWindow
     /// 创建或获取当前窗口的 <see cref="WebviewRequestPipeline"/>（R2-4）。
     /// </summary>
     private WebviewRequestPipeline GetOrCreatePipeline(Application app)
-    {
-        if (_pipeline is not null)
-        {
-            return _pipeline;
-        }
-        var assetServer = app.AssetServer;
-        _pipeline = new WebviewRequestPipeline(
-            ipcHandler: async (body, windowId, _, _) =>
-            {
-                var msg = await app.HandleMessageFromFrontend(body, windowId).ConfigureAwait(false);
-                return (object?)msg;
-            },
-            assetHandler: async (path, windowName, _) =>
-            {
-                if (assetServer is null) return null;
-                return await assetServer.ServeAsync(path, windowName).ConfigureAwait(false);
-            },
-            mimeTypeResolver: path => assetServer?.GetMimeType(path) ?? "application/octet-stream");
-        return _pipeline;
-    }
+        => _pipeline ??= WebviewRequestPipeline.ForApplication(app);
 
     /// <summary>
     /// 将 <see cref="WebviewResponse"/> 转换为 <see cref="CoreWebView2WebResourceResponse"/>。
@@ -752,6 +733,8 @@ public sealed partial class Win32WebviewWindow
     {
         var stream = response.Body is { Length: > 0 } ? new MemoryStream(response.Body) : null;
         var headers = $"Content-Type: {response.ContentType}\r\n";
+        if (response.Headers is not null)
+            foreach (var (name, value) in response.Headers) headers += $"{name}: {value}\r\n";
         return environment.CreateWebResourceResponse(stream, response.StatusCode, response.StatusText, headers);
     }
 
@@ -1074,6 +1057,10 @@ public sealed partial class Win32WebviewWindow
         if (policy is { HasWhitelist: true } && !policy.IsAllowed(args.Uri))
         {
             args.Cancel = true;
+        }
+        else if (!args.Cancel && !args.IsRedirected)
+        {
+            Application.Get()?.BeginWindowNavigation(_id);
         }
     }
 

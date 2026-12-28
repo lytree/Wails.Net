@@ -217,6 +217,31 @@ public partial class Application
     /// </summary>
     public CancellationToken ApplicationCancellationToken => _cts.Token;
 
+    /// <summary>在宿主 UI 线程上执行同步平台操作，命令取消或应用退出时解除排队等待，对应 Wails v3 InvokeSync。</summary>
+    public async Task<T> InvokeOnMainThreadAsync<T>(Func<T> operation, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(operation);
+        cancellationToken.ThrowIfCancellationRequested();
+        ApplicationCancellationToken.ThrowIfCancellationRequested();
+        if (_platformApp is not { } platform || platform.IsOnMainThread()) return operation();
+
+        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, ApplicationCancellationToken);
+        var token = lifetime.Token;
+        var completion = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var claimed = 0;
+        using var registration = token.Register(() =>
+        {
+            if (Interlocked.Exchange(ref claimed, 1) == 0) completion.TrySetCanceled(token);
+        });
+        platform.DispatchOnMainThread(() =>
+        {
+            if (Interlocked.Exchange(ref claimed, 1) != 0) return;
+            try { completion.TrySetResult(operation()); }
+            catch (Exception ex) { completion.TrySetException(ex); }
+        });
+        return await completion.Task.ConfigureAwait(false);
+    }
+
     /// <summary>
     /// 获取当前平台的原生能力描述。
     /// 对应 Wails v3 Go 版本 <c>App.Capabilities()</c> 方法。
@@ -423,7 +448,7 @@ public partial class Application
             void Ready()
             {
                 LifecycleState = Hosting.ApplicationLifecycleState.PlatformStarted;
-                _platformStartedTcs.TrySetResult(true);
+                MarkPlatformStarted();
                 LifecycleState = Hosting.ApplicationLifecycleState.Running;
                 _logger?.LogInformation(
                     "应用已就绪，进入平台主循环：窗口数={WindowCount} 平台={Platform}",
@@ -444,7 +469,7 @@ public partial class Application
             {
                 // 平台主循环异常：通知等待方（HostedService.StartAsync 可快速失败），
                 // 然后继续走 Shutdown 清理路径。
-                _platformStartedTcs.TrySetException(ex);
+                MarkPlatformStartFailed(ex);
                 _logger?.LogError(ex, "平台主循环异常");
             }
         }
@@ -452,7 +477,7 @@ public partial class Application
         {
             // 无平台实现（纯 Server 模式降级）：直接置为就绪。
             LifecycleState = Hosting.ApplicationLifecycleState.PlatformStarted;
-            _platformStartedTcs.TrySetResult(true);
+            MarkPlatformStarted();
             LifecycleState = Hosting.ApplicationLifecycleState.Running;
             _logger?.LogInformation("应用已就绪（Server 模式，无平台主循环）");
         }
@@ -751,6 +776,7 @@ public partial class Application
     /// <param name="isDebug">是否调试模式。</param>
     /// <returns>生成的 JS 运行时代码（含 window._wails 标志 + 一次性 console 提示）。</returns>
     public string GenerateRuntimeJs(bool isDebug = false)
-        => _frontendRuntime.GenerateRuntimeJs(_platformApp, _transport, isDebug);
+        => _frontendRuntime.GenerateRuntimeJs(_platformApp, _transport, isDebug,
+            _platformApp?.SupportsNativeMessageChannel == true && NativeIpcTransport is null);
 
 }

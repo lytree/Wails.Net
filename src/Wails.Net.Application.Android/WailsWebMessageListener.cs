@@ -25,6 +25,7 @@ public sealed class WailsWebMessageListener : Java.Lang.Object
     /// 当前窗口 ID，用于将消息路由到正确的 WebviewWindow 实例。
     /// </summary>
     private readonly uint _windowId;
+    internal WailsWebViewClient? Client { get; init; }
 
     /// <summary>
     /// R2-4：当前监听器的 <see cref="WebviewRequestPipeline"/>，懒加载并缓存。
@@ -83,6 +84,7 @@ public sealed class WailsWebMessageListener : Java.Lang.Object
             Path = "/wails/invoke",
             RequestBody = message,
             WindowId = _windowId,
+            DocumentUrl = Client?.CommittedDocument,
             WindowName = null,
             Origin = null
         };
@@ -102,15 +104,7 @@ public sealed class WailsWebMessageListener : Java.Lang.Object
             return _pipeline;
         }
         var app = WailsApplication.Get();
-        _pipeline = new WebviewRequestPipeline(
-            ipcHandler: async (body, windowId, _, _) =>
-            {
-                if (app is null) return null;
-                var msg = await app.HandleMessageFromFrontend(body, windowId).ConfigureAwait(false);
-                return (object?)msg;
-            },
-            assetHandler: (_, _, _) => Task.FromResult<byte[]?>(null) /* 监听器仅用于 IPC */,
-            mimeTypeResolver: _ => "application/json");
+        _pipeline = WebviewRequestPipeline.ForApplication(app);
         return _pipeline;
     }
 

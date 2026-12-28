@@ -3,7 +3,8 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Wails.Net.Application;
 using Wails.Net.Application.Hosting;
-using Wails.Net.Application.Options;
+using Wails.Net.Application.Managers;
+using Wails.Net.Events;
 using Wails.Net.Application.Plugins;
 using Wails.Net.Plugins.OsInfo;
 using Wails.Net.Plugins.Log;
@@ -48,23 +49,6 @@ var builder = DesktopApplicationBuilder.CreateBuilder(args);
 // 配置应用选项
 builder.Configure(options =>
 {
-    options.ApplicationName = "Company.AppName";
-    options.SingleInstance = true;
-    options.Window.Frameless = false;
-
-    // ---------- 静态资源配置 ----------
-    // 设置后应用将自动创建 AssetServer 并通过
-    //   http://wails.localhost/  (Windows)
-    //   wails://localhost/      (Linux)
-    // 提供静态资源服务，避免 file:// 协议权限问题。
-    //
-    // 约定：
-    //   - Debug 模式：RootPath 指向 frontend/dist（已被 vite 增量构建）
-    //   - Release 模式：同样指向 frontend/dist（构建后随 .NET 一起分发）
-    options.Assets.RootPath = "frontend";
-    options.Assets.DefaultDocument = "index.html";
-    options.Assets.EnableSpaFallback = true;
-
     // 开发服务器 URL（wails dev 使用，P2-12）。
     // 设置后应用在 dev 模式启用资产反向代理：http://wails.localhost/ 的资源请求转发到该前端
     // dev server（vite），对齐 Wails v3 的 dev 代理；未设置时不启用（生产模式行为不变）。
@@ -108,60 +92,12 @@ var app = desktopApp.Application;
 // 对应 ASP.NET Core 风格：DI 是单一注册点，避免双重实例。
 app.RegisterBindings<GreetingService>();
 
-// ---------- Debug 模式额外行为 ----------
-// 在 Debug 模式下：
-//   1. 注册 OnAfterStart 钩子：自动打开 WebView2 DevTools
-//   2. 控制台输出当前模式提示
 if (isDebugMode)
 {
-    Console.WriteLine("[Wails.Net] Debug 模式已启用");
-    Console.WriteLine("[Wails.Net] DevTools 将在窗口创建后自动打开");
-    Console.WriteLine("[Wails.Net] 提示：HMR 由并行运行的 vite dev server 提供");
-
-    app.Options.OnAfterStart = () =>
+    desktopApp.Services.GetRequiredService<WindowManager>().WindowCreated += window =>
     {
-        var mainWindow = app.GetWindowByName("main");
-        if (mainWindow is not null)
-        {
-            // 自动打开 WebView2 DevTools（开发体验对齐 Wails v3 / Tauri）
-            mainWindow.OpenDevTools();
-        }
-
-        app.CreateWebviewWindow(new WebviewWindowOptions
-        {
-            Name = "main",
-            Title = "Company.AppName (Debug) - Wails.Net 桌面应用",
-            Width = 1200,
-            Height = 800,
-            MinWidth = 800,
-            MinHeight = 600,
-            Resizable = true,
-            Maximisable = true,
-            Minimisable = true,
-            Fullscreen = false,
-        });
+        if (window.Name == "main")
+            window.On((uint)WindowEventType.WindowRuntimeReady, () => window.OpenDevTools());
     };
 }
-else
-{
-    // ---------- Release 模式 ----------
-    app.Options.OnAfterStart = () =>
-    {
-        app.CreateWebviewWindow(new WebviewWindowOptions
-        {
-            Name = "main",
-            Title = "Company.AppName - Wails.Net 桌面应用",
-            Width = 1200,
-            Height = 800,
-            MinWidth = 800,
-            MinHeight = 600,
-            Resizable = true,
-            Maximisable = true,
-            Minimisable = true,
-            Fullscreen = false,
-        });
-    };
-}
-
-// 构建并运行应用
 await desktopApp.RunAsync();

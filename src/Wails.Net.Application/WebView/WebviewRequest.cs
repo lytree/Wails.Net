@@ -49,6 +49,9 @@ public sealed class WebviewRequest
     /// <summary>调用来源 URL（用于 Origin 校验）。</summary>
     public string? Origin { get; init; }
 
+    /// <summary>宿主观测的顶层文档地址，不从请求头、请求路径或消息体推断。</summary>
+    public string? DocumentUrl { get; init; }
+
     /// <summary>
     /// 判断是否为 IPC 请求（POST + <c>/wails/</c> 路径前缀）。
     /// 与 Wails v3 协议及四平台拦截规则保持一致。

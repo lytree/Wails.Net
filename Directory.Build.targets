@@ -1,4 +1,20 @@
 <Project>
+  <PropertyGroup Condition="$(MSBuildProjectName.StartsWith('Wails.Net.Plugins.')) and !$(MSBuildProjectName.EndsWith('.Tests'))">
+    <WailsPluginProject>true</WailsPluginProject>
+    <TargetsForTfmSpecificContentInPackage>$(TargetsForTfmSpecificContentInPackage);PackWailsPluginManifest</TargetsForTfmSpecificContentInPackage>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(WailsPluginProject)' == 'true'">
+    <ProjectReference Include="$(MSBuildThisFileDirectory)src/Wails.Net.SourceGenerators/Wails.Net.SourceGenerators.csproj"
+                      OutputItemType="Analyzer" ReferenceOutputAssembly="false" PrivateAssets="all" />
+  </ItemGroup>
+  <Target Name="PackWailsPluginManifest" Condition="'$(WailsPluginProject)' == 'true'">
+    <Exec Command="dotnet fsi &quot;$(MSBuildThisFileDirectory)scripts/pack-plugin-manifest.fsx&quot; -- &quot;$(TargetPath)&quot; &quot;$(IntermediateOutputPath)plugins.manifest.json&quot;" />
+    <ItemGroup>
+      <TfmSpecificPackageFile Include="$(IntermediateOutputPath)plugins.manifest.json">
+        <PackagePath>wails/$(TargetFramework)/plugins.manifest.json</PackagePath>
+      </TfmSpecificPackageFile>
+    </ItemGroup>
+  </Target>
 
   <!--
     根构建目标文件（Directory.Build.targets）
@@ -11,8 +27,9 @@
 
     目前引用：
       - Wails.Net.Application.Windows/buildTransitive/Wails.Net.Application.Windows.targets
-        移除 WebView2 包无条件下发的 WPF 程序集引用，消除 MSB3277（WindowsBase 版本冲突）。
+        移除 WebView2 包无条件下发的 WPF 与 WinForms 程序集引用（消除 MSB3277 与桌面 UI 依赖）。
   -->
   <Import Project="$(MSBuildThisFileDirectory)src/Wails.Net.Application.Windows/buildTransitive/Wails.Net.Application.Windows.targets" />
+  <Import Project="$(MSBuildThisFileDirectory)src/Wails.Net.Application.AwAUI/buildTransitive/Wails.Net.Application.AwAUI.targets" Condition="Exists('$(MSBuildThisFileDirectory)src/Wails.Net.Application.AwAUI/buildTransitive/Wails.Net.Application.AwAUI.targets')" />
 
 </Project>

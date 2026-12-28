@@ -17,7 +17,7 @@
   </PropertyGroup>
   <!-- Windows TFM 专用属性 -->
   <PropertyGroup Condition="'$(TargetFramework)' == 'net10.0-windows10.0.19041.0'">
-    <UseWindowsForms>true</UseWindowsForms>
+    <UseWindowsForms>false</UseWindowsForms>
     <ApplicationManifest>app.manifest</ApplicationManifest>
   </PropertyGroup>
   <!-- Linux TFM 专用属性：WSL 调试器仅支持 Exe（控制台），WinExe 会报"项目不知道如何运行" -->

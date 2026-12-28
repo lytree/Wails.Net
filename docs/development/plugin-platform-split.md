@@ -57,12 +57,12 @@
 | `WindowPlugin` | `window` | `IWebviewWindowImpl`（Win32WebviewWindow / LinuxWebviewWindow） |
 | `WindowsPlugin` | `windows` | 同上（多窗口路由） |
 | `WindowStatePlugin` | `window-state` | 窗口状态持久化（桌面 API） |
-| `ScreenPlugin` | `screen` | `ScreenManager`（WinForms Screen / GTK） |
+| `ScreenPlugin` | `screen` | `ScreenManager`（Win32 显示器枚举 / GTK） |
 | `PositionerPlugin` | `positioner` | 窗口定位（桌面 API） |
 | `MenuPlugin` | `menu` | `IMenuImpl`（Win32Menu / LinuxMenu） |
 | `TrayPlugin` | `tray` | `ISystemTrayManager`（Win32SystemTray / LinuxSystemTray） |
 | `NotificationPlugin` | `notification` | `NotificationService`（平台实现） |
-| `DialogPlugin` | `dialog` | `DialogManager`（WinForms / GTK） |
+| `DialogPlugin` | `dialog` | `DialogManager`（Win32 IFileDialog / GTK） |
 | `ClipboardPlugin` | `clipboard` | `IClipboard`（WindowsClipboard / LinuxClipboard） |
 | `OpenerPlugin` | `opener` | `IBrowserManager` + ShellExecute/gtk_show_uri |
 | `ShellPlugin` | `shell` | Process + 白名单校验 |

@@ -41,6 +41,9 @@ internal sealed class PlatformMessageWindow : IDisposable
     /// <summary>WM_CLOSE（0x0010）。</summary>
     private const uint WmClose = 0x0010;
 
+    /// <summary>WM_POWERBROADCAST（0x0218）：系统电源事件广播。</summary>
+    private const uint WmPowerBroadcast = 0x0218;
+
     /// <summary>静态窗口过程委托；必须保持强引用，否则被 GC 回收后窗口过程失效。</summary>
     private static WNDPROC? _wndProc;
 
@@ -172,6 +175,10 @@ internal sealed class PlatformMessageWindow : IDisposable
 
                 return (LRESULT)0;
 
+            case WmPowerBroadcast:
+                HandlePowerBroadcast(unchecked((uint)(nint)wParam.Value));
+                return (LRESULT)1; // TRUE：应用已处理该电源通知
+
             case WmClose:
                 PInvoke.DestroyWindow(hWnd);
                 return (LRESULT)0;
@@ -200,6 +207,40 @@ internal sealed class PlatformMessageWindow : IDisposable
         if (category == "ImmersiveColorSet")
         {
             WailsApplication.Get()?.EmitThemeChanged();
+        }
+    }
+
+    /// <summary>
+    /// 处理 <c>WM_POWERBROADCAST</c> 电源事件（替代原 Microsoft.Win32.SystemEvents.PowerModeChanged）。
+    /// </summary>
+    private static void HandlePowerBroadcast(uint powerEvent)
+    {
+        const uint pbtApmSuspend = 0x0004;
+        const uint pbtApmResumeSuspend = 0x0007;
+        const uint pbtApmPowerStatusChange = 0x000A;
+        const uint pbtApmResumeAutomatic = 0x0012;
+
+        var app = WailsApplication.Get();
+        if (app is null)
+        {
+            return;
+        }
+
+        switch (powerEvent)
+        {
+            case pbtApmSuspend:
+                app.HandlePlatformEvent((uint)ApplicationEventType.Suspend);
+                break;
+
+            case pbtApmResumeSuspend:
+            case pbtApmResumeAutomatic:
+                app.HandlePlatformEvent((uint)ApplicationEventType.Resume);
+                app.HandlePlatformEvent((uint)ApplicationEventType.BatteryChanged);
+                break;
+
+            case pbtApmPowerStatusChange:
+                app.HandlePlatformEvent((uint)ApplicationEventType.BatteryChanged);
+                break;
         }
     }
 
