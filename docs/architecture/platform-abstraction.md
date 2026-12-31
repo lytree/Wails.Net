@@ -530,7 +530,7 @@ AGENTS.md §7.4 明确禁止 `PInvoke.*` 包。CsWin32 是其官方继任者，�
 
 P2 新增 `OpenMultiHybrid(name, options, views, content)`，同一物理窗口可承载多个独立 WebView。首个网页名必须等于物理窗口名，所有网页名称为全局唯一小写 DNS 主机名；每个网页拥有独立 Wails ID、`app://网页名/入口` 源、控制器及 IPC 端点。原 `OpenHybrid`、`AwWindow.Id/Controller/Source` 保持单网页兼容，`AwWindow.Views` 提供只读端点列表。纯自绘窗口不注册网页端点。任一注册失败回滚已分配的其他端点；物理窗口关闭，或通过核心关闭其任一逻辑 ID 时，回收全部端点及窗口。定向事件必须使用具体网页 ID，活动物理窗口返回首个 ID；不是以一个 ID 混发到多个网页。入口必须为本地相对路径，页面导航限制在入口地址、宿主校验来源。所有窗口及菜单操作在 UI STA 调度执行。
 
-AwAUI 0.3.28 负责消息循环、菜单与消息框。可选 AwAUI 模块多目标为 `net10.0`（Linux/macOS 自绘宿主）与 `net10.0-windows10.0.19041.0`（Windows 自绘宿主）：Windows 腿复用 Win32 原生文件选择（`IFileOpenDialog`/`IFileSaveDialog`）与纯 Win32 剪贴板、托盘及单实例实现，并提供 DComp 实时合成后端；非 Windows 腿仅依赖 `Wails.Net.Application` 与跨平台 AwAUI 后端包（不引用 `Wails.Net.Application.Windows` 或 WebView2），文件选择/剪贴板/托盘/主题/屏幕/强调色走 AwAUI 平台服务，单实例复用纯 BCL 命名管道与 Mutex 实现。默认 SDK 不引入 AwAUI。应用显式注入的管理器优先于平台默认值。
+AwAUI 0.4.2 负责消息循环、菜单与消息框。可选 AwAUI 模块多目标为 `net10.0`（Linux/macOS 自绘宿主）与 `net10.0-windows10.0.19041.0`（Windows 自绘宿主）：Windows 腿复用 Win32 原生文件选择（`IFileOpenDialog`/`IFileSaveDialog`）与纯 Win32 剪贴板、托盘及单实例实现，并提供 DComp 实时合成后端；非 Windows 腿仅依赖 `Wails.Net.Application` 与跨平台 AwAUI 后端包（不引用 `Wails.Net.Application.Windows` 或 WebView2），文件选择/剪贴板/托盘/主题/屏幕/强调色走 AwAUI 平台服务，单实例复用纯 BCL 命名管道与 Mutex 实现。默认 SDK 不引入 AwAUI。应用显式注入的管理器优先于平台默认值。
 
 每个网页控制器在导航前绑定独立的资源处理器。普通消息经 `NativeIpcTransport` 收发，超过原生通道限制的消息经同源 `POST /wails/message` 进入共享请求管线。等待网页就绪时使用 `await app.WaitForIpcReadyAsync(view.Id, token)`，建议为旧前端配置超时。导航、端点替换或关闭会使旧等待失效。纯自绘窗口没有 IPC 端点。
 

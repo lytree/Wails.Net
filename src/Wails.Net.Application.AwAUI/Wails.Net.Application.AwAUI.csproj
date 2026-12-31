@@ -24,7 +24,7 @@
     <PackageReference Include="AwAUI.Rhi.Gles" />
     <PackageReference Include="AwAUI.Rhi.Vulkan" />
     <PackageReference Include="AwAUI.Linux.Gtk" />
-    <!-- AwAUI 0.3.28 的分析器针对 Roslyn 5.12 构建；仅在编译期提供对应工具集，不向包消费者传递 -->
+    <!-- 为 AwAUI 分析器提供编译工具集，不向包消费者传递 -->
     <PackageReference Include="Microsoft.Net.Compilers.Toolset" PrivateAssets="all" />
     <Content Include="buildTransitive\Wails.Net.Application.AwAUI.targets" Pack="true" PackagePath="buildTransitive\Wails.Net.Application.AwAUI.targets" />
   </ItemGroup>
